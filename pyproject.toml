@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workloom"
+version = "0.1.0"
+description = "An agent-ready persistent workspace for the Lumos role"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+workloom = "workloom.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["workloom*"]

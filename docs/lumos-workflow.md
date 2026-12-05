@@ -1,0 +1,132 @@
+# Lumos：匹配、整理与默认模板创建
+
+2026-12-05，阶段 B/C 的宿主执行闭环。Workspace 和 CLI 校验业务结构、生成连接器调用参数、保存执行回执；Lumos 作为 external agent 负责理解用户、读实际内容、语义判断和调用 Notion。没有增加内置模型或后台同步。所有样例及自动测试使用虚构记录。
+
+## 分工与命令
+
+| 命令 | 作用 |
+| --- | --- |
+| lumos-bind --file JSON --actor A --key K | 一次绑定 Task/Project/Note 三个明确 data source ID；与已有 Task 绑定必须一致 |
+| lumos-context PAGE_ID | 返回上次核验采用的内容、版本及精确观察引用；不冒充当前 Notion |
+| lumos-match --file JSON | 在已捕获候选中查找；返回匹配/歧义/未匹配/未读完，不写远端 |
+| lumos-plan --file JSON --actor A --key K | 生成已有对象整理或模板创建计划，执行内容版本与工作线校验 |
+| lumos-attempt --file JSON --actor A --key K | 用新观察检查冲突，登记一次派发，返回 calls |
+| lumos-verify --file JSON --actor A --key K | 写后独立读回，推进 ready/verified/unknown，不派发 |
+| lumos-repair --file JSON --actor A --key K | 明确拒绝且独立核实后，准备部分成功的剩余改动；不派发 |
+| notion-operation / notion-operations | 继续作为统一恢复入口，包含 Lumos 的所有阶段 |
+
+全局 `--workspace` 在子命令前。新命令复用不可变 receipts 和独立连接回执核验，没有新表。仅当前 attempt 返回 dispatch=true 才依序执行 calls；恢复读取和同键重放不会返回可再次执行的 calls。每个新阶段事件用新 key，原请求重试保留原 key/actor/内容。
+
+## 对话处理顺序
+
+1. 捕获本轮实际用户原文，单独保存 Agent 整理稿；恢复尚未完成的操作。确定用户在说新事项、旧进展、时间调整还是新结论，不能把想法变成承诺。
+2. 读当前 schema、相关页面和必要候选；Note 先用 lumos-context 找到已采用快照。捕获范围限于三个绑定数据源，读取足够的相关正文，禁止扫描整个工作区。
+3. Lumos 从自然语言提取**事项指称**和已确定的项目上下文；query.text 不是未经解释的整段用户指令。稳定 page ID 优先。完整候选里，项目上下文与唯一完整名称/别名匹配可自动选中；只有标题或模糊相似度时仅列候选。标点保留，1.2 与 12 不等价。
+4. 如需语义匹配，Lumos 对照候选正文、产品/工作线、目标和来源，提交 selection 的 page_id、reason、refs；不能覆盖用户明确指定的 ID/项目。不能确定就保留待整理，不编造身份，也不因未匹配就自动新建。
+5. 优先更新已有对象。整理标题和正文时保留事实、数字、范围、否定/可能性、未答问题与承诺；新决定引用真实用户依据。表述可重写，业务事实不能因润色改变。
+6. 生成最小 changes，保存计划，重新读取并 attempt。发生同字段、正文或主要归属变化就 conflict；无关属性的人工编辑不写回覆盖。
+7. 执行输出的 Notion calls，保存原始工具返回；遇到异步任务先等待明确完成。随后重新 fetch、捕获并 verify。verified 只说明这一观察匹配，不是持续监控。
+
+## 观察格式与属性映射
+
+先保存原始 fetch/query 文字为 document，再把下列宿主规范化观察单独保存为 document。ref 必须覆盖该 JSON 的完整字符区间。`complete`、`template_settled` 是宿主对实际读取/执行证据的描述，不是可凭空设为 true 的通行证；来源类型和 actor 都不是身份认证。
+
+```json
+{
+  "catalog": {
+    "object_type": "Note",
+    "data_source_id": "绑定的标准 UUID",
+    "fields": {
+      "title": {"name": "名称", "type": "title"},
+      "note_type": {"name": "类型", "type": "select", "options": ["会议", "方案", "验证", "汇报", "资料"]},
+      "content_version": {"name": "内容版本", "type": "number"},
+      "project_ids": {"name": "Workloom Projects", "type": "relation", "data_source_id": "Project 数据源 UUID"},
+      "marker": {"name": "Lumos 写入标记", "type": "rich_text"}
+    },
+    "template": {
+      "id": "当前 default_page_template 的 UUID",
+      "data_source_id": "同一绑定数据源 UUID",
+      "complete": true,
+      "values": {"title": "【Note】", "note_type": null, "content_version": 1, "project_ids": [], "marker": null, "body": "实际模板 Markdown"}
+    }
+  },
+  "candidates": {"complete": true, "items": []},
+  "projects": [],
+  "pages": [],
+  "marker_search": null
+}
+```
+
+这是格式说明，UUID 占位符不可直接执行。可运行的完整输入与多进程流程见 `examples/lumos_demo.py`。
+
+| 类型 | 必须映射的语义字段 | 允许的附加字段 |
+| --- | --- | --- |
+| Task | title:title、category:select、project_ids:relation、concern_on:date、completed:checkbox、priority:select | marker:rich_text、domains:multi_select |
+| Project | title:title、level:select、direction:select、parent_ids:relation、service_ids:relation | marker:rich_text、domains:multi_select |
+| Note | title:title、note_type:select、content_version:number、project_ids:relation | marker:rich_text、domains:multi_select |
+
+每个字段 name 来自当前 schema，不按物理列顺序或旧缓存猜测；select/multi_select 带当前完整 options，relation 指向绑定 Projects。未映射的旧日期、系统时间、其他属性不写入。创建要求 marker，已有对象更新可以没有 marker；已有页面整理不依赖默认模板，可将 catalog.template 设为 null。
+
+候选条目是 `{page_id,title,aliases,project_ids,summary}`；page_id 为 UUID，aliases 来自真实已知别名，summary 是范围明确的来源转述，不凭空造别名。创建时 candidates 必须覆盖绑定库的对象索引，包括完成/归档对象的检查或明确处理，按需分页读完，不能把过滤后的近期视图当完整库；正文仍只读相关对象，不全库抓正文。候选排序需稳定，写前库存变动会触发重新规划。
+
+projects 为本次引用的 `{page_id,level}` 列表；层级取当前实际值：总览、工作线或 null。pages 为 `{page_id,data_source_id,complete,values,template_settled?}`，values 包含每个已映射字段和完整 body。空关系用 []、空可选值用 null、checkbox 用布尔值、版本用整数；标题不为空。带时间/范围的关心日期不能静默截成日期，本版遇到即停止该字段更新。
+
+body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较仅兼容 Notion 的空段、软换行等有限等价表达，代码块与代码字面量不作该转换；未知渲染差异保持 unknown，由宿主核对。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
+
+## 内容整理和版本
+
+编辑计划包括 mode=edit、observation_ref、refs、query、changes、review；语义选择另带 selection。review 含 meaning（editorial/substantive）和 summary，必要时 decision_refs。Project 整理必须明确 scope_preserved=true，且不得改变 level、direction、parent_ids、service_ids；这些结构变更另出具体方案。
+
+Note 的 content_version 不允许调用者直接指定：
+
+- 正文或标题发生实质变化：现值 +1，在版本记录中追加变化摘要。
+- 排版、错字和等义重写：不加版；仅标签/关系变动也不加版。
+- 无旧版本：当前内容建立 v1 基线，不编造历史。
+- 用户直接编辑后，当前正文/标题与上次 adopted 不同且版本未变：必须提供 observed_meaning，先判断人工变化的语义。实质变化只加一次；人工已经加版不为同一变化再加。
+- 用户改低版本号时停止，不自动回退。旧版本记录保留。变化发生在版本记录后面的附录时，新的条目仍插入版本记录区。
+- 可提交 changes={} 采用已由用户编辑的 Note；若仅等义变化无需远端写入，新的独立观察核验后建立接续依据。
+
+Lumos 必须核实“editorial/substantive”和“边界保留”的真实含义。代码只检查分类、版本计算、引用存在与结构约束，不声称能证明自然语言语义没有改变。版本属性与正文非远端原子事务；两次调用部分成功时整体为 unknown，修复沿用原目标版本，只补剩余字段。
+
+## 创建与工作线规则
+
+创建计划使用 mode=create、changes 中的明确标题及业务属性、sections（模板中的真实标题→该段内容）、review、reuse_reason；禁止自行传整页 body 覆盖默认模板。未填章节及引导语保留，不重复追加一份模板。默认模板改变或待填章节不存在/不唯一时停止重新规划；不静默替换成 Agent 自建格式。编辑器中的代码示例标题不当作模板章节。
+
+Task/Note 不使用 Project policy。Note 新建内容版本为 1。Project 的工作线 policy 必须同时记录：
+
+- task_loses_view=true 和具体 view_loss：降为长期 Task 会失去什么重要管理视角。
+- independent_report=true 和 report_reason：为何会在阶段汇报中持续单独讲述。
+- parallel_items：至少两个不同且可分别推进的事项。
+- reuse_review：对完整已存在 Project 索引逐项说明为何不能合理容纳；目标相同优先复用。
+- boundary：goal、includes、excludes、review_at 四项，不要求造日期。
+
+总览是容器而非工作线；新建总览要求明确用户决定引用和原因。工作线最多一个所属总览，只能指向总览；服务关系也指向总览，不自关联。长期平台与产品总览可并列，Task 可直接挂产品总览。跨领域事项保持一个 Task，其他影响用正文原生关联表达。没有 3–5 条数量配额，不按领域、工期或任务数量自动建项。
+
+这些政策依据必须支持当前结论；不能填几句空话绕过 Task 优先。新建工作线不自动新建 parallel_items 对应任务，不自动把建议变成交付承诺。
+
+## 两步执行、丢回复和部分成功
+
+```text
+planned/create → attempt（创建调用只派发一次）
+  → verify：模板任务确已结束、完整正文/默认属性到位、标记唯一
+  → ready/fill → attempt（只填需要变化的属性和模板章节）
+  → verify → verified
+```
+
+create_pages 同次带 parent.data_source_id、动态 template_id、标题及稳定 marker。marker 由工作空间身份和操作键计算，既不占业务标题，也不要求用户填写。已有默认模板中的 marker 必须为空。不要创建后再补标记；那会留下丢回复无法找回的窗口。
+
+marker_search 为 `{marker,complete,page_ids}`。宿主按绑定数据源和精确标记查询，读完结果；零条在派发后表示 unknown，不允许重新创建；一条读取实际页面，超过一条为 conflict。模板仍异步应用、只出现部分内容或无法证明完成时，template_settled=false，保持 unknown。不能通过标题推断是同一次创建，也不能在模板未结束时提前填业务内容。
+
+创建阶段固定当次已核验模板；填充阶段若其他人已修改页面，停止覆盖。模板后来改变不回头重套既有页面。calls 生成日期、复选框、关联 URL 的连接器编码；正文使用 update_content 精确匹配原正文，空页使用 insert_content，不允许删除子页。
+
+遇到明确参数拒绝等终态，保存原始拒绝为 rejection_ref 并独立读回。lumos-repair 对 edit/fill 只在每个字段仍为原值或目标值时准备剩余改动，保留原 after 和版本，状态 ready；下一次 attempt 再登记派发。有人写入第三种值时停止。创建调用明确未执行且完整标记查询零条时可 reconciled 结案，绝不自动重建；需要改参数则新计划重新去重。超时、丢回复、暂时查询为空都不是明确拒绝，不能 repair 绕过。
+
+## 实际启用范围
+
+当前真实三库已有 Task 分类、Project 两层与服务关系、Note 类型/版本及默认模板。2026-12-05 按用户授权完成隐藏标记和正式三库绑定，一条已有真实 Task 已完成匹配、整理、独立读回；未创建试验业务页。
+
+三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。真实新建仍等待实际事项，不能将隔离模拟测试说成真实 Notion 创建已验收。
+
+当前连接器把普通文本 schema 返回为 `text`，宿主规范化为业务格式 `rich_text`；Note 版本当前物理属性名为“版本”，上文“内容版本”仅为映射示例。始终从当前 schema 建立映射，不靠旧示例改写用户属性。完整保存 attempt 的机器输出；输出截断或解析失败时不能擅自重发，先检查 journal、实际派发情况及远端状态。
+
+没有后台监听；没有多用户权限认证；写前读与远端写之间仍存在人工竞争窗口。Lumos/宿主负责真实来源、语义依据、异步任务终态和最终 Notion 对象链接，程序提供审阅和失败恢复所需的确定性记录。

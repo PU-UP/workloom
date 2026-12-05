@@ -1,0 +1,66 @@
+# Python environments, generated packages and test/tool caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.uv-cache/
+
+# Private Workloom spaces, captured originals, execution evidence and exports.
+# Keep real inputs outside the repository even when these paths are ignored.
+.workloom/
+.runtime/
+project-materials/
+inbox/
+captures/
+evidence/
+receipts/
+exports/
+data/
+attachments/
+backups/
+logs/
+*.sqlite*
+*.db
+*.db-*
+*.log
+
+# Credentials and machine-local agent/provider state
+secrets/
+.aws/
+.ssh/
+.codex/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+.netrc
+.git-credentials
+
+# Local editor/OS state and scratch files; shared .agents/skills stay trackable.
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.tmp
+*.bak
+/tmp/
+/scratch/
