@@ -15,8 +15,8 @@ from workloom.lumos import TYPES
 def fixture(kind, scope, project):
     names = {"title": "任务" if kind == "Task" else "名称", "marker": "Lumos 写入标记",
              "category": "分类", "concern_on": "关心日期", "completed": "完成", "content_version": "内容版本"}
-    options = {"category": ["管理", "感知", "定位"], "priority": ["高", "中", "低"],
-               "level": ["总览", "工作线"], "direction": ["产品交付", "长期平台", "其他"],
+    options = {"category": ["技术推进", "团队建设", "汇报沟通", "个人事务"], "priority": ["高", "中", "低"],
+               "status": ["未启动", "推进中", "暂停", "已结束"],
                "note_type": ["会议", "方案", "验证", "汇报", "资料"]}
     specs, values = {}, {}
     for name, typ in {**TYPES[kind], "marker": "rich_text"}.items():
@@ -27,13 +27,13 @@ def fixture(kind, scope, project):
             specs[name]["data_source_id"] = scope["Project"]
         values[name] = [] if typ == "relation" else False if typ == "checkbox" else None
     values["title"] = "【" + kind + "】"
-    values["body"] = {"Task": "## 当前情况\n\n## 进展记录\n", "Project": "## 工作范围\n目标：\n包含：\n不包含：\n结束或复盘节点：\n\n## 当前进展\n",
+    values["body"] = {"Task": "## 当前情况\n\n## 进展记录\n", "Project": "## 目标与范围\n目标：\n包含：\n不包含：\n结束或复盘节点：\n\n## 当前进展\n",
                       "Note": "## 要点\n\n## 正文\n\n## 版本记录\nv1 · 初始版本\n"}[kind]
     if kind == "Note":
         values["content_version"] = 1
     return {"catalog": {"object_type": kind, "data_source_id": scope[kind], "fields": specs,
                         "template": {"id": str(uuid4()), "data_source_id": scope[kind], "complete": True, "values": values}},
-            "candidates": {"complete": True, "items": []}, "projects": [{"page_id": project, "level": "总览"}],
+            "candidates": {"complete": True, "items": []}, "projects": [{"page_id": project, "parent_ids": []}],
             "pages": [], "marker_search": None}
 
 
@@ -101,7 +101,7 @@ class LumosTests(unittest.TestCase):
             if kind in ("Task", "Note"):
                 values["project_ids"] = [self.project]
             if kind == "Project":
-                values.update(level="工作线", direction="长期平台", parent_ids=[self.project])
+                values.update(status="推进中", parent_ids=[self.project])
             pid = str(uuid4())
             obs["pages"] = [{"page_id": pid, "data_source_id": self.scope[kind], "complete": True, "values": values}]
             obs["candidates"]["items"] = [candidate(pid, values["title"], self.project)]
@@ -150,7 +150,7 @@ class LumosTests(unittest.TestCase):
 
     def test_task_edit_connector_payload_and_readback(self):
         obs = self.observation()
-        req = self.request(obs, {"body": "仍可能受遮挡影响，尚待验证。", "concern_on": "2026-12-12", "completed": True, "category": "定位"})
+        req = self.request(obs, {"body": "仍可能受遮挡影响，尚待验证。", "concern_on": "2026-12-12", "completed": True, "category": "技术推进"})
         self.ws.lumos_plan(req, actor=self.actor, key="plan")
         result = self.advance(obs)
         props = result["calls"][0]["arguments"]["properties"]
@@ -198,7 +198,7 @@ class LumosTests(unittest.TestCase):
                     "Note": {"要点": "新的独立资料，结论未验证。"},
                     "Project": {"当前进展": "多个事项分别推进，尚无产品交付承诺。"}}[kind]
         if kind == "Project":
-            changes.update(level="工作线", direction="长期平台", parent_ids=[self.project], service_ids=[])
+            changes.update(status="未启动", parent_ids=[self.project])
         else:
             changes["project_ids"] = [self.project]
         req = self.request(obs, changes, True)
@@ -271,9 +271,9 @@ class LumosTests(unittest.TestCase):
             req["policy"][key] = value
             self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key=key))
         obs, req = self.create_request("Project")
-        obs["projects"][0]["level"] = "工作线"
+        obs["projects"][0]["parent_ids"] = [self.project]
         req["observation_ref"] = self.capture(obs)
-        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="third-level"))
+        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="cycle"))
         obs, req = self.create_request("Project")
         obs["candidates"]["items"] = [candidate(str(uuid4()), "已有长期工作线", self.project)]
         req["observation_ref"] = self.capture(obs)
@@ -430,12 +430,13 @@ class LumosTests(unittest.TestCase):
         self.assertFalse(_equal("body", "```\na<br />b\n```", "```\na\nb\n```"))
         self.assertFalse(_equal("body", "字面量 \u0060<br />\u0060", "字面量 \u0060\n\u0060"))
 
-    def test_overview_needs_decision_and_workline_has_no_count_quota(self):
+    def test_root_and_child_share_creation_policy_without_count_quota(self):
         obs, req = self.create_request("Project")
-        req["changes"].update(level="总览", parent_ids=[])
-        req["policy"] = {"reason": "用户明确的新总览", "decision_refs": [self.capture("my suggestion", "agent_note")]}
+        req["changes"].update(parent_ids=[])
+        policy = req["policy"]
+        req["policy"] = None
         self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="overview"))
-        req["policy"]["decision_refs"] = [self.user]
+        req["policy"] = policy
         self.assertEqual(self.ws.lumos_plan(req, actor=self.actor, key="overview")["record"]["state"], "planned")
         # A separate bound workspace is unnecessary: terminal conflict releases the create scope.
         marker = self.ws.notion_operation("overview")["record"]["marker"]
@@ -455,6 +456,61 @@ class LumosTests(unittest.TestCase):
         self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="plan"))
         req["review"]["scope_preserved"] = True
         self.assertEqual(self.ws.lumos_plan(req, actor=self.actor, key="plan")["record"]["state"], "planned")
+
+    def test_project_status_and_parent_edit_without_legacy_fields(self):
+        obs = self.observation("Project")
+        parent = str(uuid4())
+        obs["projects"].append({"page_id": parent, "parent_ids": [self.project]})
+        req = self.request(obs, {"status": "暂停", "parent_ids": [parent]})
+        req["review"]["scope_preserved"] = True
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        dispatched = self.advance(obs)
+        props = dispatched["calls"][0]["arguments"]["properties"]
+        self.assertEqual(set(props), {"status", "parent_ids"})
+        apply_calls(obs, dispatched["calls"])
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
+
+    def test_project_parent_cycle_missing_ancestor_and_multiple_parents_rejected(self):
+        for case in ("self", "cycle", "missing", "multiple"):
+            with self.subTest(case=case):
+                obs = self.observation("Project")
+                target = obs["pages"][0]["page_id"]
+                parent = str(uuid4())
+                obs["projects"].append({"page_id": parent, "parent_ids": [self.project]})
+                parents = [parent]
+                if case == "self":
+                    parents = [target]
+                elif case == "cycle":
+                    obs["projects"][0]["parent_ids"] = [target]
+                elif case == "missing":
+                    obs["projects"][0]["parent_ids"] = [str(uuid4())]
+                else:
+                    parents.append(self.project)
+                req = self.request(obs, {"parent_ids": parents})
+                req["review"]["scope_preserved"] = True
+                self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key=case),
+                           "forbidden" if case in ("self", "missing") else "validation")
+
+    def test_parent_chain_change_checked_again_before_dispatch(self):
+        obs = self.observation("Project")
+        req = self.request(obs, {"status": "暂停"})
+        req["review"]["scope_preserved"] = True
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        obs["projects"][0]["parent_ids"] = [obs["pages"][0]["page_id"]]
+        self.fails(lambda: self.advance(obs))
+
+    def test_task_start_date_uses_existing_date_encoding(self):
+        obs = self.observation()
+        obs["catalog"]["fields"]["start_on"] = {"name": "开始日期", "type": "date"}
+        obs["catalog"]["template"]["values"]["start_on"] = None
+        obs["pages"][0]["values"]["start_on"] = None
+        self.ws.lumos_plan(self.request(obs, {"start_on": "2026-12-08"}), actor=self.actor, key="plan")
+        dispatched = self.advance(obs)
+        props = dispatched["calls"][0]["arguments"]["properties"]
+        self.assertEqual(props["date:开始日期:start"], "2026-12-08")
+        self.assertNotIn("date:关心日期:start", props)
+        apply_calls(obs, dispatched["calls"])
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
 
     def test_template_scope_truncation_and_embedded_material_preservation(self):
         obs, req = self.create_request("Task")
@@ -532,19 +588,63 @@ class LumosTests(unittest.TestCase):
             "completed_property": "完成"}, actor=self.actor, key="wrong-scope"), "conflict")
 
     def test_stale_candidate_project_context_rejected_before_plan(self):
-        for kind in ("Task", "Note"):
+        for kind in ("Task", "Note", "Project"):
             for semantic in (False, True):
                 with self.subTest(kind=kind, semantic=semantic):
                     obs = self.observation(kind)
                     moved_to = str(uuid4())
-                    obs["projects"].append({"page_id": moved_to, "level": "总览"})
-                    obs["pages"][0]["values"]["project_ids"] = [moved_to]
+                    obs["projects"].append({"page_id": moved_to, "parent_ids": []})
+                    relation = "parent_ids" if kind == "Project" else "project_ids"
+                    obs["pages"][0]["values"][relation] = [moved_to]
                     req = self.request(obs)
+                    if kind == "Project":
+                        req["review"]["scope_preserved"] = True
                     if semantic:
                         req["selection"] = {"page_id": obs["pages"][0]["page_id"],
                             "reason": "Title matches, but project index is stale", "refs": [self.user]}
                     self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key=f"stale-{kind}-{semantic}"), "conflict")
         self.assertEqual(self.ws.notion_operations()["operations"], [])
+
+    def test_adopted_legacy_observation_remains_readable_after_schema_change(self):
+        from unittest.mock import patch
+        from workloom.lumos import _document
+
+        obs = self.observation("Note")
+        self.ws.lumos_plan(self.request(obs), actor=self.actor, key="plan")
+        apply_calls(obs, self.advance(obs)["calls"])
+        legacy = deepcopy(obs)
+        legacy["projects"] = [{"page_id": self.project, "level": "总览"}]
+        # Simulate a previously verified receipt from the old observation contract.
+        # Only fixture creation bypasses the new schema validator; persistence is real.
+        with patch("workloom.lumos._observe", side_effect=_document):
+            result = self.advance(legacy, attempt=False)
+        pid = obs["pages"][0]["page_id"]
+        adopted = self.ws.lumos_context(pid)["adopted"]
+        self.assertEqual(adopted["values"], obs["pages"][0]["values"])
+        self.assertEqual(adopted["observation_ref"], result["record"]["observation_ref"])
+        req = self.request(obs, {"body": "新结论：已确认需要更多验证。"})
+        req["review"]["meaning"] = "substantive"
+        planned = self.ws.lumos_plan(req, actor=self.actor, key="new-plan")
+        self.assertEqual(planned["record"]["after"]["content_version"], 2)
+        # Historical evidence is readable, but it is not accepted as current input.
+        self.fails(lambda: self.ws.lumos_match({"observation_ref": adopted["observation_ref"],
+            "query": {"text": "定位回归验证"}}))
+
+    def test_project_boundary_heading_uses_real_headings(self):
+        for heading, prefix in (("# 目标与范围", ""),
+                                ("## 工作范围", "```markdown\n## 目标与范围\n```\n")):
+            with self.subTest(heading=heading):
+                obs, req = self.create_request("Project")
+                body = obs["catalog"]["template"]["values"]["body"]
+                obs["catalog"]["template"]["values"]["body"] = prefix + body.replace("## 目标与范围", heading)
+                req["observation_ref"] = self.capture(obs)
+                result = self.ws.lumos_plan(req, actor=self.actor, key=str(uuid4()))
+                self.assertIn("目标：" + req["policy"]["boundary"]["goal"], result["record"]["after"]["body"])
+                # Each subcase uses its own data-source target to avoid pending-plan reuse.
+                self.ws = Workspace(Path(self.temp.name) / str(uuid4()))
+                self.ws.initialize()
+                self.ws.lumos_bind(self.scope, actor=self.actor, key="bind")
+                self.user = self.capture("Please organize these fictional records.", "conversation")
 
     def test_malformed_values_rejected_before_string_processing(self):
         for case in ("object_type", "selection", "create_title", "edit_title", "task_body", "note_body"):

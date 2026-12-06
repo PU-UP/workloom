@@ -17,8 +17,7 @@ from .service import canonical, digest
 TYPES = {
     "Task": {"title": "title", "category": "select", "project_ids": "relation",
              "concern_on": "date", "completed": "checkbox", "priority": "select"},
-    "Project": {"title": "title", "level": "select", "direction": "select",
-                "parent_ids": "relation", "service_ids": "relation"},
+    "Project": {"title": "title", "status": "select", "parent_ids": "relation"},
     "Note": {"title": "title", "note_type": "select", "content_version": "number",
              "project_ids": "relation"},
 }
@@ -108,12 +107,13 @@ def _observe(ws, db, ref):
     scope = _scope(db)
     require(c["data_source_id"] == scope[c["object_type"]], "Unbound data source", "forbidden")
     required = TYPES[c["object_type"]]
-    fields(c["fields"], required, OPTIONAL)
+    optional = OPTIONAL | ({"start_on": "date"} if c["object_type"] == "Task" else {})
+    fields(c["fields"], required, optional)
     names = []
     for name, spec in c["fields"].items():
         fields(spec, {"name", "type"}, {"options", "data_source_id"})
         text(spec["name"], "property name", 200)
-        require(spec["type"] == (required | OPTIONAL)[name], "Property type drift: " + name)
+        require(spec["type"] == (required | optional)[name], "Property type drift: " + name)
         names.append(spec["name"])
         if spec["type"] in ("select", "multi_select"):
             require(isinstance(spec.get("options"), list) and all(isinstance(x, str) for x in spec["options"]),
@@ -141,8 +141,9 @@ def _observe(ws, db, ref):
     _ids([item["page_id"] for item in pool["items"]])
     require(isinstance(value["projects"], list) and isinstance(value["pages"], list), "Expected captured page lists")
     for project in value["projects"]:
-        fields(project, {"page_id", "level"})
-        require(project["level"] in (None, "总览", "工作线"), "Invalid project context")
+        fields(project, {"page_id", "parent_ids"})
+        _ids(project["parent_ids"])
+        require(len(project["parent_ids"]) <= 1, "Project has at most one parent")
     _ids([item["page_id"] for item in value["projects"]])
     for page in value["pages"]:
         fields(page, {"page_id", "data_source_id", "complete", "values"}, {"template_settled"})
@@ -295,7 +296,9 @@ def _adopted(ws, db, page_id):
         return None
     result = _decode(row)
     record = result["record"]
-    obs = _observe(ws, db, record["observation_ref"])
+    # Verified historical evidence keeps its original schema. Validating it as
+    # a new write observation would break context after a field-model change.
+    obs = _document(ws, db, record["observation_ref"])
     page = next(p for p in obs["pages"] if p["page_id"] == page_id)
     return {"values": page["values"], "observation_ref": record["observation_ref"],
             "operation_key": record["operation_key"], "receipt_id": result["receipt_id"]}
@@ -310,17 +313,21 @@ def context(ws, page_id):
 
 def _relations(value, obs, *, page_id=None):
     kind = obs["catalog"]["object_type"]
-    projects = {x["page_id"]: x["level"] for x in obs["projects"]}
-    names = ("parent_ids", "service_ids") if kind == "Project" else ("project_ids",)
+    projects = {x["page_id"]: x["parent_ids"] for x in obs["projects"]}
+    names = ("parent_ids",) if kind == "Project" else ("project_ids",)
     for name in names:
         for pid in value[name]:
             require(pid in projects and pid != page_id, "Fetch related Projects; no self-relation", "forbidden")
-            if kind == "Project":
-                require(projects[pid] == "总览", "Project parent/support must point to an overview")
     if kind == "Project":
-        require(value["level"] in (None, "总览", "工作线"), "Invalid level")
-        require(len(value["parent_ids"]) <= 1 and (value["level"] != "总览" or not value["parent_ids"]),
-                "Only two levels and one primary overview are allowed")
+        require(len(value["parent_ids"]) <= 1, "Project has at most one parent")
+        ancestors = value["parent_ids"]
+        seen = {page_id} if page_id else set()
+        while ancestors:
+            parent = ancestors[0]
+            require(parent not in seen, "Project hierarchy cannot contain a cycle")
+            require(parent in projects, "Fetch the complete parent chain", "forbidden")
+            seen.add(parent)
+            ancestors = projects[parent]
     if kind == "Task":
         require(len(value["project_ids"]) <= 1, "Task has one primary Project; cross-links belong in content")
 
@@ -330,13 +337,7 @@ def _creation_policy(ws, db, policy, obs, desired):
     if kind != "Project":
         require(policy is None, "Project policy is only for Project creation")
         return
-    require(isinstance(policy, dict), "Project creation needs a workline or overview justification")
-    if desired["level"] == "总览":
-        fields(policy, {"decision_refs", "reason"})
-        _refs(ws, db, policy["decision_refs"], user=True)
-        text(policy["reason"], "overview decision")
-        return
-    require(desired["level"] == "工作线", "New Projects need an explicit level")
+    require(isinstance(policy, dict), "Project creation needs a management perspective justification")
     fields(policy, {"task_loses_view", "view_loss", "independent_report", "report_reason",
                     "parallel_items", "reuse_review", "boundary"})
     require(policy["task_loses_view"] is True and policy["independent_report"] is True,
@@ -407,11 +408,12 @@ def plan(ws, request, actor, key):
             require(not duplicate, "Reuse or disambiguate the existing same-title/alias object", "conflict")
             text(request.get("reuse_reason"), "why an existing object should not be reused")
             _creation_policy(ws, db, request.get("policy"), obs, desired)
-            if kind == "Project" and desired["level"] == "工作线":
+            if kind == "Project":
                 boundary = request["policy"]["boundary"]
                 rendered = "\n".join(f"{label}：{boundary[name]}" for name, label in
                                      (("goal", "目标"), ("includes", "包含"), ("excludes", "不包含"), ("review_at", "结束或复盘节点")))
-                desired["body"] = _section(desired["body"], "工作范围", rendered)
+                heading = "目标与范围" if any(m[3] == "目标与范围" for m in _headings(desired["body"])) else "工作范围"
+                desired["body"] = _section(desired["body"], heading, rendered)
             workspace_id = db.execute("SELECT value FROM metadata WHERE key='workspace_id'").fetchone()[0]
             marker = "workloom:" + digest(canonical([workspace_id, key]))[:32]
             desired["marker"] = marker
@@ -443,17 +445,15 @@ def plan(ws, request, actor, key):
             before = page["values"]
             selected = next(x for x in obs["candidates"]["items"] if x["page_id"] == target)
             require(selected["title"] == before["title"], "Candidate title is stale; rebuild matching evidence", "conflict")
-            if "project_ids" in before:
-                require(set(selected["project_ids"]) == set(before["project_ids"]),
-                        "Candidate project scope is stale; rebuild matching evidence", "conflict")
+            relation = "parent_ids" if kind == "Project" else "project_ids"
+            require(set(selected["project_ids"]) == set(before[relation]),
+                    "Candidate project scope is stale; rebuild matching evidence", "conflict")
             desired = {**before, **changes}
             _values(desired, c)
             require(desired != before or kind == "Note", "No effective content change")
             if kind == "Project":
                 require(request["review"].get("scope_preserved") is True,
                         "Review Project boundary meaning explicitly; splitting/merging needs a separate proposal")
-                require(all(desired[n] == before[n] for n in ("level", "parent_ids", "service_ids", "direction")),
-                        "Structural Project changes require a separate concrete maintenance proposal")
             if kind == "Note":
                 content_changed = any(desired[n] != before[n] for n in ("title", "body"))
                 old = before["content_version"]
@@ -575,7 +575,7 @@ def step(ws, request, actor, key, *, attempt):
             require(page is not None, "Fetch the exact target page")
             changed = {k for k in r["after"] if r["after"][k] != r["before"][k]}
             # Fill checks all mapped fields to preserve edits made while the template was applying.
-            context_fields = {"title", "body", "content_version", "project_ids", "parent_ids", "service_ids", "level", "direction"}
+            context_fields = {"title", "body", "content_version", "project_ids", "parent_ids", "status"}
             guarded = set(r["before"]) if phase == "fill" else changed | (context_fields & r["before"].keys())
             current = page["values"]
             marker_ok = phase != "fill" or current.get("marker") == r["marker"]

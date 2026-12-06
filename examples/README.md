@@ -1,5 +1,7 @@
 # 从首次输入到新会话继续
 
+当前三库业务演示为 `python examples/lumos_demo.py`，使用绑定 Task/Project/Note、动态默认模板、模拟连接器与 Note 版本；没有 Capture 业务演示，四库界面不代表四库接口已实现。下文 session/planning 是 v1 兼容演示；其中 v1/v2/v3 表示主题版本，不是产品协议版本。
+
 v2 新增 `python examples/notion_demo.py`：临时空间内以多个独立 CLI 进程执行任务库绑定、计划、写前检查、模拟宿主更新、重复请求及读回核验。输出明确标记 `remote: simulated`；不访问真实 Notion。下面两个演示保留 v1 兼容流程。
 
 运行 `python examples/session_demo.py`。全部内容是虚构数据，空间和输入文件只存在于一个临时目录，不写默认空间、不把输入加入 Git；每次 CLI 调用都是独立进程，单个进程超时 15 秒。

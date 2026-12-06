@@ -39,8 +39,8 @@
     "fields": {
       "title": {"name": "名称", "type": "title"},
       "note_type": {"name": "类型", "type": "select", "options": ["会议", "方案", "验证", "汇报", "资料"]},
-      "content_version": {"name": "内容版本", "type": "number"},
-      "project_ids": {"name": "Workloom Projects", "type": "relation", "data_source_id": "Project 数据源 UUID"},
+      "content_version": {"name": "版本", "type": "number"},
+      "project_ids": {"name": "关联项目", "type": "relation", "data_source_id": "Project 数据源 UUID"},
       "marker": {"name": "Lumos 写入标记", "type": "rich_text"}
     },
     "template": {
@@ -61,21 +61,21 @@
 
 | 类型 | 必须映射的语义字段 | 允许的附加字段 |
 | --- | --- | --- |
-| Task | title:title、category:select、project_ids:relation、concern_on:date、completed:checkbox、priority:select | marker:rich_text、domains:multi_select |
-| Project | title:title、level:select、direction:select、parent_ids:relation、service_ids:relation | marker:rich_text、domains:multi_select |
+| Task | title:title、category:select、project_ids:relation、concern_on:date、completed:checkbox、priority:select | marker:rich_text、domains:multi_select、start_on:date |
+| Project | title:title、status:select、parent_ids:relation | marker:rich_text、domains:multi_select |
 | Note | title:title、note_type:select、content_version:number、project_ids:relation | marker:rich_text、domains:multi_select |
 
 每个字段 name 来自当前 schema，不按物理列顺序或旧缓存猜测；select/multi_select 带当前完整 options，relation 指向绑定 Projects。未映射的旧日期、系统时间、其他属性不写入。创建要求 marker，已有对象更新可以没有 marker；已有页面整理不依赖默认模板，可将 catalog.template 设为 null。
 
-候选条目是 `{page_id,title,aliases,project_ids,summary}`；page_id 为 UUID，aliases 来自真实已知别名，summary 是范围明确的来源转述，不凭空造别名。创建时 candidates 必须覆盖绑定库的对象索引，包括完成/归档对象的检查或明确处理，按需分页读完，不能把过滤后的近期视图当完整库；正文仍只读相关对象，不全库抓正文。候选排序需稳定，写前库存变动会触发重新规划。
+候选条目是 `{page_id,title,aliases,project_ids,summary}`；page_id 为 UUID，aliases 来自真实已知别名，summary 是范围明确的来源转述，不凭空造别名。候选的 project_ids 对 Task/Note 表示所属/关联项目，对 Project 表示上级项目（根节点为空）；必须与当前目标属性一致。根项目可用明确 page_id 或带依据的 selection 匹配。创建时 candidates 必须覆盖绑定库的对象索引，包括完成/归档对象的检查或明确处理，按需分页读完，不能把过滤后的近期视图当完整库；正文仍只读相关对象，不全库抓正文。候选排序需稳定，写前库存变动会触发重新规划。
 
-projects 为本次引用的 `{page_id,level}` 列表；层级取当前实际值：总览、工作线或 null。pages 为 `{page_id,data_source_id,complete,values,template_settled?}`，values 包含每个已映射字段和完整 body。空关系用 []、空可选值用 null、checkbox 用布尔值、版本用整数；标题不为空。带时间/范围的关心日期不能静默截成日期，本版遇到即停止该字段更新。
+projects 为本次引用的 `{page_id,parent_ids}` 列表；每项最多一个上级，根项目用 []。修改父子关系须包含目标上级到根节点的完整祖先链，供写前重查及环检测。pages 为 `{page_id,data_source_id,complete,values,template_settled?}`，values 包含每个已映射字段和完整 body。空关系用 []、空可选值用 null、checkbox 用布尔值、版本用整数；标题不为空。开始日期和关心日期复用日期编码；不把带时间/范围的日期静默截断。
 
 body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较仅兼容 Notion 的空段、软换行等有限等价表达，代码块与代码字面量不作该转换；未知渲染差异保持 unknown，由宿主核对。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
 
 ## 内容整理和版本
 
-编辑计划包括 mode=edit、observation_ref、refs、query、changes、review；语义选择另带 selection。review 含 meaning（editorial/substantive）和 summary，必要时 decision_refs。Project 整理必须明确 scope_preserved=true，且不得改变 level、direction、parent_ids、service_ids；这些结构变更另出具体方案。
+编辑计划包括 mode=edit、observation_ref、refs、query、changes、review；语义选择另带 selection。review 含 meaning（editorial/substantive）和 summary，必要时 decision_refs。Project 整理必须明确 scope_preserved=true；状态和上级可由用户或 Lumos 按真实依据维护。上级最多一个、不自关联、不成环；已有项目拆分/合并及改变业务边界仍需具体方案，不能借关系更新偷偷改变承诺。
 
 Note 的 content_version 不允许调用者直接指定：
 
@@ -100,7 +100,7 @@ Task/Note 不使用 Project policy。Note 新建内容版本为 1。Project 的�
 - reuse_review：对完整已存在 Project 索引逐项说明为何不能合理容纳；目标相同优先复用。
 - boundary：goal、includes、excludes、review_at 四项，不要求造日期。
 
-总览是容器而非工作线；新建总览要求明确用户决定引用和原因。工作线最多一个所属总览，只能指向总览；服务关系也指向总览，不自关联。长期平台与产品总览可并列，Task 可直接挂产品总览。跨领域事项保持一个 Task，其他影响用正文原生关联表达。没有 3–5 条数量配额，不按领域、工期或任务数量自动建项。
+根项目由上级为空推导；根与子项目均适用上述建项判断，不再维护 level、direction 或 service_ids。默认浅层使用，必要时可扩展，不硬编码两层。Task 可直接挂根项目或子项目。跨领域事项保持一个 Task，其他影响用正文关联表达。没有数量配额，不按领域、工期或任务数量自动建项。四项边界写入实际模板的“目标与范围”段，兼容旧模板“工作范围”标题。
 
 这些政策依据必须支持当前结论；不能填几句空话绕过 Task 优先。新建工作线不自动新建 parallel_items 对应任务，不自动把建议变成交付承诺。
 
@@ -123,10 +123,10 @@ marker_search 为 `{marker,complete,page_ids}`。宿主按绑定数据源和精�
 
 ## 实际启用范围
 
-当前真实三库已有 Task 分类、Project 两层与服务关系、Note 类型/版本及默认模板。2026-12-05 按用户授权完成隐藏标记和正式三库绑定，一条已有真实 Task 已完成匹配、整理、独立读回；未创建试验业务页。
+当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 仍只绑定 Task/Project/Note 三库，Capture 是第四类临时输入（旧称 Inbox），目前已有用户设置的默认模板。业务接口已支持 Task 开始日期、Project 状态和父子维护，根/子项目沿用同一默认模板创建流程。Task—Note 关系写入、Capture 分发及状态切换尚待适配；结构存在不等于流程已实现。历史采用快照保留原格式供读取和版本比较，新写入仍严格校验当前格式。
 
 三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。真实新建仍等待实际事项，不能将隔离模拟测试说成真实 Notion 创建已验收。
 
-当前连接器把普通文本 schema 返回为 `text`，宿主规范化为业务格式 `rich_text`；Note 版本当前物理属性名为“版本”，上文“内容版本”仅为映射示例。始终从当前 schema 建立映射，不靠旧示例改写用户属性。完整保存 attempt 的机器输出；输出截断或解析失败时不能擅自重发，先检查 journal、实际派发情况及远端状态。
+当前连接器把普通文本 schema 返回为 `text`，宿主规范化为业务格式 `rich_text`；Note 的内容版本语义键为 content_version，物理属性为“版本”。始终从当前 schema 建立映射，不靠旧示例改写用户属性。完整保存 attempt 的机器输出；输出截断或解析失败时不能擅自重发，先检查 journal、实际派发情况及远端状态。
 
 没有后台监听；没有多用户权限认证；写前读与远端写之间仍存在人工竞争窗口。Lumos/宿主负责真实来源、语义依据、异步任务终态和最终 Notion 对象链接，程序提供审阅和失败恢复所需的确定性记录。

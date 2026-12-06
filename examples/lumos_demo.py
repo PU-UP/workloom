@@ -50,7 +50,7 @@ def main():
                    "body": "## 要点\n\n## 正文\n\n## 版本记录\nv1 · 初始版本\n"}
         template = {"id": str(uuid4()), "data_source_id": scope["Note"], "complete": True, "values": default}
         obs = {"catalog": {"object_type": "Note", "data_source_id": scope["Note"], "fields": fields, "template": template},
-               "candidates": {"complete": True, "items": []}, "projects": [{"page_id": project, "level": "总览"}],
+               "candidates": {"complete": True, "items": []}, "projects": [{"page_id": project, "parent_ids": []}],
                "pages": [], "marker_search": None}
 
         def step(key, attempt):

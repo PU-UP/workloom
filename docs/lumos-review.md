@@ -1,5 +1,27 @@
 # Lumos 阶段 B/C：一致性 review 与接续
 
+## 2026-12-06：当前命名、规则与提交审查
+
+范围：当前仓库规则/术语/待办、未提交实现及 Workspace/CLI 调用链，重点是最近项目模型调整；按单用户、少量并发会话审查。读取指定四库 schema、四个默认模板和必要项目属性；未扫描全 Notion、旧 Lumos 仓库或人员资料。以下历史段落只记录 12 月 5 日状态，不能作为现行字段规则。
+
+本轮修复三处具体问题：
+
+| 问题及触发条件 | 修复与证据 |
+| --- | --- |
+| 已核验旧观察含 projects.level；新版本 context 用新 parent_ids 格式重验，导致历史接续和 Note 版本比较失败 | _adopted 按原始来源读取不可变证据，仍检查来源引用和 journal 哈希；新写入保留当前格式校验。旧格式读取/新版本接续测试通过，旧格式新写入仍拒绝 |
+| Project 候选仍属于旧上级，实际页面已移到新上级；计划只检查 Task/Note 的 project_ids | Project 候选上下文与当前 parent_ids 同步检查；普通及语义 selection 的过期上下文均拒绝，扩展现有测试 |
+| Project 模板用一级“目标与范围”，或代码示例出现二级同名标题 | 用已有标题解析器选择真实章节，支持标题级别变化并忽略围栏代码；两个场景修复前复现失败，修复后通过 |
+
+文档收敛：workloom-v2-design.md 为当前概念与属性基线；notion-first-backlog.md 为唯一开发 TODO；README 负责入口，AGENTS 负责执行规则，lumos-workflow 负责机器格式。删去当前设计中的旧两层/服务关系指令；保留带历史标识的实施记录。统一 Tasks/Projects/Notes/Captures，说明 Capture 与 source、三库绑定与四库界面、Note 版本与操作版本、Git commit 与 v1 commit 的区别。没有重建数据库或新增框架。
+
+远端仅按用户明确要求删除误加的 Project“日期”，独立读回 8 项，两个项目其余属性一致，维护状态 verified。Capture 默认模板已由用户建立，正文及默认待整理已读取；没有修改模板旧标签或 Dashboard。完整回执和真实快照保存在源码外正式空间。
+
+验证：Windows / Python 3.13.11，109 项 unittest 全部通过（25.997 秒），session/planning/notion/lumos 四个隔离演示退出 0；整组外部超时 90 秒。无新增依赖、命令、表或临时 Python helper。
+
+结论：本轮已知阻断问题已修复，可提交。未验收真实三类业务新建、Capture 自动分发、按钮自动关联或浏览器视觉；这次审查不代表全仓 v1 精简已经完成，也不承诺无远端并发竞争或多用户安全能力。临时产物集中于 Temp/workloom-20261206-repo-review，旧产物未清理；后续能力统一见 TODO。
+
+## 2026-12-05 历史审查
+
 日期：2026-12-05。角色：Ops。范围：本轮新增的 lumos.py、Workspace/CLI 调用、与 notion journal 的兼容、测试、演示和操作协议；不是全仓库审计，也不是独立第三方 review。假设负载为单用户、少量并发会话、有限的绑定数据源索引。
 
 ## 改动作用

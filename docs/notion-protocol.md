@@ -10,6 +10,8 @@ Ops 维护程序和协议；Lumos 整理真实工作。`session --role ops|lumos
 
 Notion 的当前 Task/Project/Note 是业务权威。本地 v1 的 topics/versions 是兼容记录，v2 不复制另一套当前任务。v2 的绑定和操作事件追加到 receipts，复用原子写入、全局幂等键与独立连接读回；无需 schema 迁移，备份包含这些记录。禁止直接写 SQL。
 
+工作台还包含 Capture（Workloom Captures，旧称 Inbox），其当前内容也以 Notion 为准；本协议的基础 Task 绑定及 lumos-* 三库绑定都尚不包含 Capture。明确授权的 schema 维护不代表日常 Capture 分发已实现。名称和属性定义统一见 workloom-v2-design.md。
+
 ## 真实接入前提
 
 先指定源码外正式空间；现有未初始化空间不得由 Agent 擅自 init。首次绑定仅明确的任务 data source，核对日期属性与完成 checkbox 类型。绑定是本地白名单和属性名映射，不是远端 schema 修改或授权证明。本阶段禁止自动换绑；发现错误先停止，单独设计迁移。
