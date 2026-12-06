@@ -13,7 +13,7 @@ Workloom 是以 Notion 为工作台、以本地证据与执行记录支持接续
 
 Calendar、Inbox 是旧名称，不是额外数据库。Notion 保存当前业务内容；SQLite 保存证据、采用快照、计划和回执。当前字段与职责只在 [v2 设计](docs/workloom-v2-design.md) 定义，Agent 操作规则见 [AGENTS.md](AGENTS.md)。
 
-已实现三库绑定、候选匹配、正文整理、Task 开始日期、Project 状态/父子维护、Note 版本以及三类默认模板创建/填充/核验。四库可在 Notion 手动使用；Capture 处理和 Task—Note 关系写入尚未接入业务接口。真实模板新建验收等待实际事项，不制造测试业务页。没有后台监听或自动删除。
+已实现三库及可选 Capture 绑定、候选匹配、正文整理、Task 开始日期、Project 状态/父子维护、Note 版本以及三类默认模板创建/填充/核验。Capture 分发复用这些能力，逐段核验目标后更新整理状态；去向链接与未决问题保存在执行记录，原文和三项属性保持不变。Task—Note 关系写入仍待接入。真实使用验收等待实际事项，不制造测试业务页。没有后台监听或自动删除。
 
 [当前 TODO LIST](docs/notion-first-backlog.md) 是唯一开发待办入口，区分已完成配置、待实现能力和暂缓体验工作。当前重点是减少维护步骤与仓库复杂度。
 

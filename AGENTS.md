@@ -25,7 +25,7 @@ Ops 的实现决定写入仓库设计/验证记录，不能冒充用户产品承
 
 ## 保存协议
 
-- Notion 是 Task/Project/Note/Capture 当前内容的权威；SQLite 保存证据快照、采用历史、执行计划和回执。Capture 是随手记；source 捕获证据不是 Capture 页面。v1 主题/版本仅保留只读历史。所有本地业务写入通过 CLI 或 Workspace 公共方法；日常三库只有 `lumos-plan → lumos-attempt → 远端执行 → lumos-verify`。旧 notion-bind/notion-plan 已移除；旧已登记计划仍可核验恢复。Capture 业务接口尚未实现，不借维护接口绕过。只有本次 dispatch=true 才可执行 calls，不直接操作 SQL。
+- Notion 是 Task/Project/Note/Capture 当前内容的权威；SQLite 保存证据快照、采用历史、执行计划和回执。Capture 是随手记；source 捕获证据不是 Capture 页面。v1 主题/版本仅保留只读历史。所有本地业务写入通过 CLI 或 Workspace 公共方法；四类业务共用 `lumos-plan → lumos-attempt → 远端执行 → lumos-verify`。旧 notion-bind/notion-plan 已移除；旧已登记计划仍可核验恢复。Capture 用 mode=capture 收尾，不借维护接口绕过。只有本次 dispatch=true 才可执行 calls，不直接操作 SQL。
 - 先将实际收到的原文保存为 UTF-8 文件，在源码目录外调用 `ingest`。保持字节和换行；如只能访问本轮的一部分对话，明确标注捕获范围和 origin，不能声称已保存完整聊天。自己生成的内容必须标记 `agent_note`，不能伪装用户原文。
 - 记录来源 ID、字符区间及哈希。引用使用 CLI 返回的精确 `ref`，不得用关键词、模糊标题、文件名或“最新版本”代替。
 - 写前读当前 Notion 和相关执行记录，构造最小计划；后续事件带 expected_version，校验的是本地操作版本。冲突时重读比较，不强制覆盖；不再生成本地主题业务状态。
@@ -65,7 +65,7 @@ Ops 的实现决定写入仓库设计/验证记录，不能冒充用户产品承
 
 ## Notion 命名、关系与版本
 
-当前数据库为 Workloom Tasks / Projects / Notes / Captures，单条对象为 Task / Project / Note / Capture。Calendar、Inbox 仅为历史别名；改名不改变绑定 ID。字段及概念定义以 [当前设计](docs/workloom-v2-design.md) 为准，按实时 schema 映射，不从历史实施记录恢复已删属性。Note 为长期知识，Capture 为临时输入。开始日期及项目状态/父子接口已实现；Task—Note 关系写入与 Capture 分发/状态接口仍待实现。
+当前数据库为 Workloom Tasks / Projects / Notes / Captures，单条对象为 Task / Project / Note / Capture。Calendar、Inbox 仅为历史别名；改名不改变绑定 ID。字段及概念定义以 [当前设计](docs/workloom-v2-design.md) 为准，按实时 schema 映射，不从历史实施记录恢复已删属性。Note 为长期知识，Capture 为临时输入。开始日期、项目状态/父子及 Capture 分发/状态接口已实现；Task—Note 关系写入仍待实现。
 
 - Task 单选“分类”为技术推进/团队建设/汇报沟通/个人事务，可空；“相关方向”为感知/定位/规控/决策/仿真，可空。不再保留历史分类属性，不据分类推导人员管理。
 - Projects 同库父子关系：上级最多一个，不自关联、不成环，空即根项目；子项目由双向关系展示。默认浅层，允许按实际需要扩展，不手填层级、方向类型或服务关系。用户与 Lumos 都可按真实依据维护状态和上级；Task 可直接归属根或子项目。已有不明归属留空。
@@ -75,7 +75,9 @@ Ops 的实现决定写入仓库设计/验证记录，不能冒充用户产品承
 
 ## Lumos 日常写入入口
 
-- 先 `lumos-bind` 固定 Task/Project/Note 三库范围（与旧 Task 绑定一致），恢复 notion-operations；四库界面不代表 Capture 已绑定业务入口。Note 用 `lumos-context PAGE_ID` 读上次采用的证据，再读当前 Notion；旧快照按当时格式保留，不是当前业务状态。
+- 先 `lumos-bind` 固定 Task/Project/Note，可同次绑定 Capture；已有三库只能在 ID 完全不变时补绑 Capture，不能换绑。恢复 notion-operations；Note/Capture 用 `lumos-context PAGE_ID` 读采用快照及 Capture 分发操作，再读当前 Notion。旧快照不是当前状态。
+- Capture 由 Lumos 按完整“标题 + 换行 + 正文”拆段；目标 edit/create 计划带 capture.source_ref/start/end，原始页面只作为资料，用户授权单独保留。先匹配复用，再按原有三类业务规则执行和核验；已有相同内容可 changes={} 独立读回采用，不制造重复更新。
+- mode=capture 的 parts 连续覆盖全部输入，每段指向已 verified 的目标操作，或记录待澄清问题；只有全段有核验去向且无问题才置已整理，有问题置待澄清，执行失败保留原状态。源标题/正文变化则重新审阅；状态写前重读、写后核验。目标链接和问题保存在操作回执并向用户报告，不添属性、不改原文、不自动清理。恢复先查 capture_operations 和各操作最新状态，复用已成功分发，不能换键重建。
 - `lumos-match` 的 query.text 是从用户表达提取的事项指称。稳定 ID 优先；完整候选中项目上下文加唯一完整名称/别名可自动匹配。相似度只给候选，不自动写入。Lumos 可按真实正文语义提交 selection 和引用，但不得覆盖用户明确指定的 ID/项目；无法判定则待整理。
 - 编辑计划记录 review.meaning 与 summary；Project 还要核对 scope_preserved。实际事实、限定条件、问题、边界与承诺是否保留由 Lumos 负责，不能拿布尔值或引用存在冒充语义认证。
 - Note 当前内容与 adopted 不同而版本未变时，先判断用户改动的 observed_meaning；实质变化加一版，等义变化不加。版本与日志由协议生成，不手写版本数字。只需采用人工编辑时可 changes={}，仍用新观察核验。

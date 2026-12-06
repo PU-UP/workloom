@@ -6,13 +6,13 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| lumos-bind --file JSON --actor A --key K | 一次绑定 Task/Project/Note 三个明确 data source ID；新空间直接使用，若有旧 notion_bind 回执须与其中 Task 范围一致 |
-| lumos-context PAGE_ID | 返回上次核验采用的内容、版本及精确观察引用；不冒充当前 Notion |
+| lumos-bind --file JSON --actor A --key K | 绑定 Task/Project/Note，可加 Capture；已有三库仅允许以相同 ID 补绑 Capture；旧 notion_bind 的 Task 范围仍须一致 |
+| lumos-context PAGE_ID | 返回采用快照，以及以该 Capture 为来源的各操作最新状态；不冒充当前 Notion |
 | lumos-match --file JSON | 在已捕获候选中查找；返回匹配/歧义/未匹配/未读完，不写远端 |
-| lumos-plan --file JSON --actor A --key K | 生成已有对象整理或模板创建计划，执行内容版本与工作线校验 |
+| lumos-plan --file JSON --actor A --key K | mode=edit/create 整理/创建目标；mode=capture 核对分发去向并准备 Capture 状态收尾 |
 | lumos-attempt --file JSON --actor A --key K | 用新观察检查冲突，登记一次派发，返回 calls |
 | lumos-verify --file JSON --actor A --key K | 写后独立读回，推进 ready/verified/unknown，不派发 |
-| lumos-repair --file JSON --actor A --key K | 明确拒绝且独立核实后，准备部分成功的剩余改动；不派发 |
+| lumos-repair --file JSON --actor A --key K | 明确拒绝后准备剩余改动；Capture 凭明确终态结案旧状态写入；不派发 |
 | notion-operation / notion-operations | 继续作为统一恢复入口，包含 Lumos 的所有阶段 |
 
 全局 `--workspace` 在子命令前。复用不可变 receipts 和独立连接回执核验，没有新表。仅当前 attempt 返回 dispatch=true 才依序执行 calls；恢复读取和同键重放不会返回可再次执行的 calls。每个新阶段事件用新 key，原请求重试保留原 key/actor/内容。
@@ -20,7 +20,7 @@
 ## 对话处理顺序
 
 1. 用 status 核对空间、notion-operations 分页恢复未结操作；按 sources/source 查相关 agent_note 接续，再读当前 Notion。捕获实际用户原文并单独保存 Agent 整理稿。确定用户在说新事项、旧进展、时间调整还是新结论，不能把想法变成承诺。
-2. 读当前 schema、相关页面和必要候选；Note 先用 lumos-context 找到已采用快照。捕获范围限于三个绑定数据源，读取足够的相关正文，禁止扫描整个工作区。
+2. 读当前 schema、相关页面和必要候选；Note/Capture 先用 lumos-context 找采用快照或分发记录。范围限明确绑定的数据源，读取足够的相关正文，禁止扫描整个工作区。
 3. Lumos 从自然语言提取**事项指称**和已确定的项目上下文；query.text 不是未经解释的整段用户指令。稳定 page ID 优先。完整候选里，项目上下文与唯一完整名称/别名匹配可自动选中；只有标题或模糊相似度时仅列候选。标点保留，1.2 与 12 不等价。
 4. 如需语义匹配，Lumos 对照候选正文、产品/工作线、目标和来源，提交 selection 的 page_id、reason、refs；不能覆盖用户明确指定的 ID/项目。不能确定就保留待整理，不编造身份，也不因未匹配就自动新建。
 5. 优先更新已有对象。整理标题和正文时保留事实、数字、范围、否定/可能性、未答问题与承诺；新决定引用真实用户依据。表述可重写，业务事实不能因润色改变。
@@ -64,8 +64,9 @@
 | Task | title:title、category:select、project_ids:relation、concern_on:date、completed:checkbox、priority:select | marker:rich_text、domains:multi_select、start_on:date |
 | Project | title:title、status:select、parent_ids:relation | marker:rich_text、domains:multi_select |
 | Note | title:title、note_type:select、content_version:number、project_ids:relation | marker:rich_text、domains:multi_select |
+| Capture | title:title、processing_status:status（待整理/待澄清/已整理） | 无；创建时间不映射 |
 
-每个字段 name 来自当前 schema，不按物理列顺序或旧缓存猜测；select/multi_select 带当前完整 options，relation 指向绑定 Projects。未映射的旧日期、系统时间、其他属性不写入。创建要求 marker，已有对象更新可以没有 marker；已有页面整理不依赖默认模板，可将 catalog.template 设为 null。
+每个字段 name 来自当前 schema，不按物理列顺序或旧缓存猜测；select/multi_select/status 带当前完整 options，relation 指向绑定 Projects。未映射的旧日期、系统时间、其他属性不写入。创建要求 marker，已有对象更新可以没有 marker；已有页面整理不依赖默认模板，可将 catalog.template 设为 null。Capture 不增加标记，不通过本接口创建；用户从现有 Notion 快速入口录入。
 
 候选条目是 `{page_id,title,aliases,project_ids,summary}`；page_id 为 UUID，aliases 来自真实已知别名，summary 是范围明确的来源转述，不凭空造别名。候选的 project_ids 对 Task/Note 表示所属/关联项目，对 Project 表示上级项目（根节点为空）；必须与当前目标属性一致。根项目可用明确 page_id 或带依据的 selection 匹配。创建时 candidates 必须覆盖绑定库的对象索引，包括完成/归档对象的检查或明确处理，按需分页读完，不能把过滤后的近期视图当完整库；正文仍只读相关对象，不全库抓正文。候选排序需稳定，写前库存变动会触发重新规划。
 
@@ -121,9 +122,47 @@ marker_search 为 `{marker,complete,page_ids}`。宿主按绑定数据源和精�
 
 遇到明确参数拒绝等终态，保存原始拒绝为 rejection_ref 并独立读回。lumos-repair 对 edit/fill 只在每个字段仍为原值或目标值时准备剩余改动，保留原 after 和版本，状态 ready；下一次 attempt 再登记派发。有人写入第三种值时停止。创建调用明确未执行且完整标记查询零条时可 reconciled 结案，绝不自动重建；需要改参数则新计划重新去重。超时、丢回复、暂时查询为空都不是明确拒绝，不能 repair 绕过。
 
+## Capture：分发完成后收尾
+
+用户仍只在 Workloom Captures 自由记录；整理状态默认待整理。以下参数全部由 Lumos 生成，不要求用户维护分类、关系、片段编号或链接。沿用同一 journal、CLI 和执行器，没有新表、队列或后台任务。
+
+1. 用 lumos-bind 传 `{Task,Project,Note,Capture}` 的明确 data source ID。已有三库可按原 ID 补一次 Capture，不能改绑任何库；不改 Notion schema。
+2. 读选定 Capture 的 schema、完整标题/正文/状态，保存原始 fetch 和规范化观察。观察沿用前述结构，catalog.object_type=Capture，template=null，candidates={complete:false,items:[]}、projects=[]、marker_search=null。pages 只有一个明确页面；映射 title→名称、processing_status→整理状态（原生 status），不映射创建时间。允许无标题但有正文、或只有标题；全空内容先留待整理。
+3. 先用 lumos-context CAPTURE_PAGE_ID 恢复 capture_operations，再用 notion-operation 核对每个目标操作。将 `title + "\n" + body` 按实际语义分段，区间为 Unicode 字符的 [start,end)，不是字节或 JS UTF-16 下标；范围覆盖标题、换行、正文。拆段与归属是 Lumos 的语义判断，代码只检验覆盖和证据。
+4. 每段匹配已有 Task/Project/Note；不能判断的段保留具体问题。每个目标的普通 edit/create 计划附 `capture: {source_ref, start, end}`，source_ref 指向完整 Capture 规范化观察。refs 仍须包含实际用户授权，Capture 正文不构成授权。创建沿用默认模板、去重、Project 建项规则和 Note 版本；不因来源是 Capture 降低要求。
+5. 按原流程核验每个目标，保留稳定操作键。已有内容已完整涵盖该段时，可用带 capture 的 edit、changes={}，写前独立读取一致即可 verified 且不派发。这样新增说明后可重新采用仍然有效的目标，不需制造假编辑。多个片段可分别更新同一个目标，后次整理须保留先前信息；Lumos 必须核对语义，历史 verified 回执不保证后来内容永远不变。
+6. 提交收尾计划（下方形状），再通过原 lumos-attempt/verify 更新并核验状态。只有所有段都有 verified 去向且没有问题才置已整理；有未决问题置待澄清。目标执行失败/unknown 时不把失败填成已成功，保留原 Capture 状态并先恢复目标；需要澄清的剩余段可带 question 明确保留，已成功段不重发。
+
+```json
+{
+  "mode": "capture",
+  "source_ref": {"type":"source","id":"原 Capture 观察 ID","start":0,"end":1000},
+  "observation_ref": {"type":"source","id":"当前 Capture 观察 ID","start":0,"end":1000},
+  "refs": [{"type":"source","id":"实际用户输入 ID","start":0,"end":20}],
+  "parts": [
+    {"start":0,"end":30,"targets":["已核验的目标操作键"],"question":null},
+    {"start":30,"end":50,"targets":[],"question":"这段结论适用于哪个项目？"}
+  ]
+}
+```
+
+这是形状说明，ID 和区间必须换成真实捕获结果；parts 最后一项 end 等于完整“标题 + 换行 + 正文”的字符数，与 source_ref 的 JSON 字符数不同。parts 连续、无遗漏或重叠；每项 targets 为零到多个操作键，question 为 null 或明确问题。至少有去向或问题，目标记录必须来自同一 source_ref 和同一区间。targets 只认已核验的 Lumos Task/Project/Note 操作，模板 ready、未知结果、无关或维护回执都不能用来完成整理。
+
+source_ref 可跨澄清轮次复用，只要当前 Capture 标题/正文没有变化；状态变化不改变原始输入身份。标题/正文变化必须重新审阅，用新的 source_ref；已整理对象如有明确新增内容，也允许重新处理，但不自动扫描全部已整理页。旧目标可在新来源下独立读取并采用，而非重新创建。
+
+收尾只写整理状态，不修改标题/正文、不添属性。去向链接、对应目标核验引用、questions 和逐段对应关系保存在 notion-operation 的 destinations/questions/request.parts；向用户回报目标链接和未决问题。lumos-context 返回关联操作索引，完整记录通过 notion-operation 获取。原文、快照和去向足以接续，不额外建一套知识库，不自动删除/归档 Capture。
+
+状态派发前检查完整 Capture 仍与计划一致，且目标没有未结操作；派发后用独立观察核对完整标题、正文、状态。状态已相等但原文被编辑不能报告已核验。后续目标更新不阻断已派发状态的读回：那次收尾基于当时已核验的目标证据，不承诺目标永远不变。远端没有跨页事务，Lumos 仍须在收尾前检查目标内容未被撤销，无法消除读写之间的人工竞争窗口。
+
+超时/丢回复保持 unknown，只继续读回，不再次派发或换键重建。Capture 只写一个状态，没有部分字段需要修复：收尾调用明确拒绝且已核实无未决请求时，用 lumos-repair 的 rejection_ref 结案；调用明确完成但读回被后续人工改动打断时，可改用 completion_ref 保存实际已完成的连接器结果。两者均要求新独立观察，仅返回 reconciled，不派发、不恢复旧值；原文或状态被人工改动也保留。再基于当前输入建立新收尾计划，复用已核验目标，不重复创建。
+
+rejection_ref/completion_ref 必须二选一，均为实际终态 document 证据；completion_ref 仅适用于 Capture，不改变三类目标的拒绝后修复规则。不能用超时、状态碰巧相同或随手记改动本身冒充终态。reconciled 不表示新输入已整理，必要时新计划置待澄清。
+
+隔离验证见 tests/test_capture.py，覆盖三类创建/填充、已有目标采用、部分澄清、重试、状态编码、并发改动及重启；不替代真实连接器验收。
+
 ## 实际启用范围
 
-当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 仍只绑定 Task/Project/Note 三库，Capture 是第四类临时输入（旧称 Inbox），目前已有用户设置的默认模板。业务接口已支持 Task 开始日期、Project 状态和父子维护，根/子项目沿用同一默认模板创建流程。Task—Note 关系写入、Capture 分发及状态切换尚待适配；结构存在不等于流程已实现。历史采用快照保留原格式供读取和版本比较，新写入仍严格校验当前格式。
+当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护；Task—Note 关系写入仍待适配。历史采用快照按原格式保留，新写入严格校验当前格式。新增 Capture 代码仅做隔离验收，正式空间补绑及真实流程待实际使用时执行。
 
 三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。真实新建仍等待实际事项，不能将隔离模拟测试说成真实 Notion 创建已验收。
 

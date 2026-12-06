@@ -2,7 +2,7 @@
 
 日常 Task/Project/Note 匹配、整理、新建只走 [Lumos 工作流](lumos-workflow.md)。本模块保留显式授权维护、统一 journal 读取，以及已登记旧 Task 操作的恢复；不再提供 notion-bind / notion-plan。
 
-Notion 的 Task/Project/Note/Capture 是当前内容权威；本地 sources/receipts 保存证据与执行过程。Capture 业务入口仍待实现，维护工具不代表已支持分发。当前对象定义见 [v2 设计](workloom-v2-design.md)，来源、备份与幂等规则见 [证据协议](protocol.md)。
+Notion 的 Task/Project/Note/Capture 是当前内容权威；本地 sources/receipts 保存证据与执行过程。Capture 分发及状态收尾使用 lumos-*，维护工具不能绕过其逐段目标核验。当前对象定义见 [v2 设计](workloom-v2-design.md)，来源、备份与幂等规则见 [证据协议](protocol.md)。
 
 ## 命令与职责
 

@@ -17,7 +17,7 @@ Notion 是当前业务状态的权威；本地 SQLite 只保存来源、采用�
 | ingest --file F --title T --kind K --origin O --actor A --key K | 保存实际原文或明确标记的 Agent 整理稿，独立读回核验 |
 | receipt --key K | 核验某次不可变事件；不等于操作最新状态 |
 | notion-operation --key K / notion-operations | 单个操作最新状态 / 分页恢复索引；不派发 |
-| lumos-context PAGE_ID | 上次已核验的采用快照；仍须读取 Notion 当前状态 |
+| lumos-context PAGE_ID | 上次已核验的采用快照，以及以该 Capture 为来源的分发/收尾操作；仍须读取 Notion 当前状态 |
 | backup --to F / restore --from F | 一致性备份 / 恢复到新空间，拒绝覆盖现有目标 |
 
 全局 --workspace 位于子命令前。成功 stdout JSON、ok=true、退出 0；错误 stderr JSON、ok=false、退出 2。没有后台网络请求。列表默认 20、最多 100，按返回分页字段或 offset 继续；不因首屏没有就判断全部完成。
