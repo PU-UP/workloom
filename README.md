@@ -4,6 +4,8 @@ Workloom 是以 Notion 为工作台、以本地证据与执行记录支持接续
 
 当前是 **agent-ready repo**，没有内置 Agent；所有 Lumos / Ops 工作均由用户在 Codex 对话框中触发，没有后台监听或自动整理。
 
+lark-cli 已作为宿主外部工具纳入：可在用户任务范围内处理飞书文档、云盘和多维表格。它不属于 Python 运行时依赖，也没有自动同步或内置飞书适配器；Notion 四类业务对象的权威不变。使用边界见 [Agent 规则](AGENTS.md#lark-cli-外部工具)，已验证能力与审核阻塞见 [验收记录](docs/verification.md)。工具可用不等于周报方案被采用，具体分工仍列入 TODO 讨论。
+
 ## 当前模型
 
 | Notion 数据库 | 单条对象 | 职责 |
@@ -39,7 +41,7 @@ python examples/notion_demo.py
 
 日常写入按 [Lumos 工作流](docs/lumos-workflow.md)，结构维护按 [Notion 执行协议](docs/notion-protocol.md)。恢复时读取 notion-operations 并按需分页，核对目标 Notion 当前内容；Note 用 lumos-context 读取历史采用快照，旧快照不能冒充当前状态。只有本次 dispatch=true 才可远端执行，写后独立读回才报告完成。
 
-日常业务只有 lumos-*；notion-* 负责显式维护和旧已登记操作恢复。v1 本地主题写入、规划/提醒、知识捕获及 notion-bind/notion-plan 重复入口已删除。Git commit 仅提交源码，不等于远端核验。
+Notion 日常业务只有 lumos-*；notion-* 负责显式维护和旧已登记操作恢复。v1 本地主题写入、规划/提醒、知识捕获及 notion-bind/notion-plan 重复入口已删除。Git commit 仅提交源码，不等于远端核验。
 
 旧 index/topic/history 仅保留历史证据只读，结果带 historical_only；sources/source/receipt、旧版本引用和备份恢复继续可用。现有 SQLite 格式及数据不迁移、不删表，不新增兼容框架。新空间直接 lumos-bind，恢复时通过 sources 查接续 agent_note、notion-operations 查未结操作，再读当前 Notion。详见 [证据与恢复协议](docs/protocol.md)。
 

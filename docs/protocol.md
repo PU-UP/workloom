@@ -1,6 +1,8 @@
 # 证据、回执与恢复协议
 
-Notion 是当前业务状态的权威；本地 SQLite 只保存来源、采用快照、执行计划和回执。日常业务见 [Lumos 工作流](lumos-workflow.md)，授权结构维护与旧操作恢复见 [Notion 执行协议](notion-protocol.md)。不再提供 v1 本地主题写入、规划、提醒或知识同步入口。
+Notion 是 Workloom Task/Project/Note/Capture 当前业务状态的权威；本地 SQLite 只保存来源、采用快照、执行计划和回执。Notion 日常业务见 [Lumos 工作流](lumos-workflow.md)，授权结构维护与旧操作恢复见 [Notion 执行协议](notion-protocol.md)。不再提供 v1 本地主题写入、规划、提醒或知识同步入口。
+
+lark-cli 是宿主直接调用的飞书外部工具，使用边界见 [Agent 规则](../AGENTS.md#lark-cli-外部工具)。飞书原件以远端当前内容为准；实际采用为 Workloom 结论时保存明确读取范围的来源证据，接续记录原件标识、操作结果和未完成项，真实参数与观察保留在源码外。ingest 只核验本地来源，不核验飞书写入；现有 Notion 计划、dispatch 和 remote_verified 不覆盖飞书，不为其伪造回执，也不因工具接入自动同步四类对象。
 
 `materials/INDEX.md` 与 `outputs/INDEX.md` 是用户授权的本地文件导航，由 Codex 对话中的 Agent 直接维护，规则见 [本地文件规则](local-files.md)。它们不属于 Task/Project/Note/Capture 业务状态，不调用 Notion 写入流程，也不能替代 source 证据。只有实际采用资料进入业务结论时，才按本文捕获所读内容及精确引用；索引维护本身不逐文件 ingest。
 
