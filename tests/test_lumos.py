@@ -431,6 +431,36 @@ class LumosTests(unittest.TestCase):
         self.assertFalse(_equal("body", "```\na<br />b\n```", "```\na\nb\n```"))
         self.assertFalse(_equal("body", "字面量 \u0060<br />\u0060", "字面量 \u0060\n\u0060"))
 
+    def test_inline_code_readback_verifies_without_rewriting(self):
+        obs = self.observation()
+        body = "来源：`docs/backlog.md`；保留 `a  b`。"
+        self.ws.lumos_plan(self.request(obs, {"body": body}), actor=self.actor, key="plan")
+        apply_calls(obs, self.advance(obs)["calls"])
+        obs["pages"][0]["values"]["body"] = "来源：<code>docs/backlog.md</code>；保留 <code>a b</code>。"
+        self.assertEqual(self.advance(obs, attempt=False)["record"]["state"], "unknown")
+        obs["pages"][0]["values"]["body"] = "来源：<code>docs/backlog.md</code>；保留 <code>a  b</code>。"
+        result = self.advance(obs, attempt=False)
+        self.assertTrue(result["remote_verified"])
+        self.assertFalse(result["dispatch"])
+
+    def test_inline_code_normalization_preserves_literal_boundaries(self):
+        from workloom.lumos import _equal
+        for left, right in (
+            ("```\n`name`\n```", "```\n<code>name</code>\n```"),
+            ("~~~\n`name`\n~~~", "~~~\n<code>name</code>\n~~~"),
+            ("    `name`", "    <code>name</code>"),
+            ("\\`name`", "<code>name</code>"),
+            ("``name``", "<code>name</code>"),
+            ("`<br />`", "<code><br /></code>"),
+            ("<code><br /></code>", "<code>\n</code>"),
+            ("<code>`name`</code>", "<code><code>name</code></code>"),
+            ("~~~ `name`\ntext\n~~~", "~~~ <code>name</code>\ntext\n~~~"),
+            ("`a & b`", "<code>a &amp; b</code>"),
+            ("`name`", "name"),
+        ):
+            with self.subTest(left=left):
+                self.assertFalse(_equal("body", left, right))
+
     def test_root_and_child_share_creation_policy_without_count_quota(self):
         obs, req = self.create_request("Project")
         req["changes"].update(parent_ids=[])

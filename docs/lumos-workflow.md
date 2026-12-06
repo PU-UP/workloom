@@ -74,7 +74,7 @@ projects 为本次引用的 `{page_id,parent_ids}` 列表；每项最多一个�
 
 主页面与模板的 complete 包括全部映射属性，尤其是关联属性的分页，不只是正文。note_ids/task_ids 按成员集合处理并规范排序，重复 ID 仍拒绝；读回顺序变化不算业务变化。旧观察可不映射这两个可选字段，旧已登记计划和采用快照保持可恢复。
 
-body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较仅兼容 Notion 的空段、软换行等有限等价表达，代码块与代码字面量不作该转换；未知渲染差异保持 unknown，由宿主核对。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
+body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较仅兼容 Notion 的空段、软换行，以及简单单反引号行内代码与 `<code>` 的等价表示；代码内容及其空格严格保留，代码块、转义/多重定界符和实体不作宽泛转换。未知渲染差异保持 unknown，由宿主核对；修复比较规则后用新观察继续 verify，不重发已成功写入。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
 
 ## 内容整理和版本
 
@@ -168,6 +168,8 @@ relation_targets 在 journal 中保留最初受影响对象，部分修复也不
 
 用户仍只在 Workloom Captures 自由记录；整理状态默认待整理。以下参数全部由 Lumos 生成，不要求用户维护分类、关系、片段编号或链接。沿用同一 journal、CLI 和执行器，没有新表、队列或后台任务。
 
+用户明确要求代录真实 Capture 时，宿主可用现有 Notion 录入工具完成这次输入，保存授权、请求、返回和读回证据；这不属于 lumos-create，也不证明原生按钮已端到端验收。应用模板与填写正文分开，先确认模板内容到位；创建结果未知时不能再建一条。录入完成后抓取原文，分发及状态收尾仍必须走以下业务流程。Agent 整理稿明确标注来源，不伪装成用户逐字原文。
+
 1. 用 lumos-bind 传 `{Task,Project,Note,Capture}` 的明确 data source ID。已有三库可按原 ID 补一次 Capture，不能改绑任何库；不改 Notion schema。
 2. 读选定 Capture 的 schema、完整标题/正文/状态，保存原始 fetch 和规范化观察。观察沿用前述结构，catalog.object_type=Capture，template=null，candidates={complete:false,items:[]}、projects=[]、marker_search=null。pages 只有一个明确页面；映射 title→名称、processing_status→整理状态（原生 status），不映射创建时间。允许无标题但有正文、或只有标题；全空内容先留待整理。
 3. 先用 lumos-context CAPTURE_PAGE_ID 恢复 capture_operations，再用 notion-operation 核对每个目标操作。将 `title + "\n" + body` 按实际语义分段，区间为 Unicode 字符的 [start,end)，不是字节或 JS UTF-16 下标；范围覆盖标题、换行、正文。拆段与归属是 Lumos 的语义判断，代码只检验覆盖和证据。
@@ -204,9 +206,9 @@ rejection_ref/completion_ref 必须二选一，均为实际终态 document 证�
 
 ## 实际启用范围
 
-当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护、Task—Note 双向关系及项目上下文创建。历史采用快照按原格式保留，新写入严格校验当前格式。关联/Capture 新能力仅做隔离验收；正式空间补绑、真实关系配对和 Notion 原生快速入口体验待实际使用时验证。
+当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护、Task—Note 双向关系及项目上下文创建。历史采用快照按原格式保留，新写入严格校验当前格式。2026-12-06 已补绑正式 Capture，并以用户授权的真实输入完成分发到既有 Task、独立核验、状态收尾和视图切换。Task—Note 配对、全局按钮配置及项目关系入口已检查；真实关系写入、三类新建与原生入口创建后的归属仍待真实事项，详见 verification.md。
 
-三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。真实新建仍等待实际事项，不能将隔离模拟测试说成真实 Notion 创建已验收。
+三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。Task/Project/Note 真实新建仍等待实际事项；本轮 Capture 的一次代录不能代替三类业务创建验收。
 
 当前连接器把普通文本 schema 返回为 `text`，宿主规范化为业务格式 `rich_text`；Note 的内容版本语义键为 content_version，物理属性为“版本”。始终从当前 schema 建立映射，不靠旧示例改写用户属性。完整保存 attempt 的机器输出；输出截断或解析失败时不能擅自重发，先检查 journal、实际派发情况及远端状态。
 

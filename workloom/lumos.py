@@ -283,6 +283,11 @@ def _body_key(body):
     lines, fenced, blank = [], None, False
     for line in body.replace("\r\n", "\n").split("\n"):
         fence = re.match(r"^\s*(`{3,}|~{3,})", line)
+        # Notion fetch renders simple inline code as <code>; keep literals exact.
+        # shortcut: ambiguous delimiters/entities stay unequal until evidenced.
+        if (not fenced and not fence and not line.startswith(("    ", "\t"))
+                and "``" not in line and "\\`" not in line and "<code" not in line):
+            line = re.sub(r"`([^`<>&\n]+)`", r"<code>\1</code>", line)
         if fence:
             if fenced is None:
                 fenced = fence[1]
@@ -290,7 +295,7 @@ def _body_key(body):
                 fenced = None
             lines.append(line)
             blank = False
-        elif fenced or line.startswith(("    ", "\t")) or "`" in line:
+        elif fenced or line.startswith(("    ", "\t")) or "`" in line or "<code>" in line:
             lines.append(line)
         else:
             for part in line.replace("<br />", "\n").split("\n"):

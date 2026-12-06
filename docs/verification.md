@@ -1,5 +1,49 @@
 # 当前验收记录
 
+## 2026-12-06：P1 真实 Capture 闭环与入口配置
+
+主代理完成正式空间、Notion 连接器及桌面界面验收，并最终复核代码与测试。本轮没有创建测试业务记录。用户明确要求把当前 TODO 代录为真实随手记，指定分发到已有导航设计任务；未另造 Task、Project 或 Note 来覆盖测试。
+
+### Capture 与真实业务写入
+
+- 用原三库 ID 补绑 Capture，独立读取绑定回执；绑定是本地范围配置，不是远端写入。
+- 显式读取现有 Capture 默认模板后代录一条真实输入，状态待整理。首次同时传 template_id/content 被连接器明确拒绝、未创建；保存拒绝，改为模板创建成功并读回后填写输入。返回的新页面 ID 是后续唯一目标，未在不明结果下重试创建。
+- 先保存实际用户授权、Agent 整理稿来源、原始 fetch，再保存规范化观察。Capture 原文按完整标题加正文覆盖，目标使用已有 lumos-edit；没有增加 Capture 属性、标记或创建框架。
+- Task 写入后独立读回，发现连接器将简单行内代码转为 `<code>`，操作正确停在 unknown。修复有限等价比较后，以同一操作的新观察继续 verify → verified；没有重发正文或换键复制任务。
+- 目标 verified 后才用 mode=capture 更新整理状态，再独立读回整个 Capture → verified。原文未删改，Task 的日期、优先级、完成状态和项目归属未改。随后另一次已核验编辑记录最终进展，移除已完成的下一步。
+- 修复 Dashboard 两个已有 Capture 标签页缺失的状态过滤：待整理区为状态不等于已整理，已整理区为状态等于已整理。写前、写后均走维护协议；最终查询和 UI 均确认该输入只出现在已整理区。
+
+### Task—Note 关联检查
+
+连接器确认两端指向各自绑定库；桌面属性编辑器确认 Task“关联笔记”的“双向关联关系”为开启、另一端名称为“关联任务”。未改 schema。现有 Note 未发现与本次目标 Task 有明确业务对应依据，因此没有强行建立关系；**真实关联写入及反向成员同步仍未验收**。
+
+### 项目内与全局入口检查
+
+- 读取四个 Dashboard 按钮的实际动作配置：确认后向对应库按其模板创建，再打开新页面；没有指定项目。Task 额外使用触发日期作为开始日期。读取 Task/Project/Note 当前模板，项目关系均为空。
+- 全局按钮仅检查配置，未执行创建动作；本次 Capture 代录使用连接器，不声称是原生按钮创建验收。
+- 现有 Project 的空关联任务被 hide_if_empty 折叠；展开后确认已有“链接或创建页面”入口指向 Tasks。将 Project 现有“关联任务/关联笔记”设为始终显示，其他布局不变，无新增属性、按钮或工作视图。
+- 维护计划核验完整布局，按文档将读取时省略的默认 visibility 解释为 show；UI 折叠其他属性后确认两个关系入口仍显示。未创建新任务来断言关系/模板自动继承，实际端到端创建留待真实事项。
+- 首次桌面绑定出现 expired continuation 超时，重置会话后恢复；最终完成上述配置检查，未绕过登录或访问其他业务空间。
+
+### 代码与隔离验证
+
+仅修改 lumos.py 的正文等价比较；简单单反引号行内代码与 `<code>` 表示等价，内容及空格不改。代码块、缩进代码、转义/多重定界符、嵌套代码标签和实体保持保守比较；未知差异仍 unknown。未增加依赖、命令、表或协议版本。回归测试验证错误代码内容仍 unknown，正确读回恢复 verified 且不派发，并覆盖字面量边界。
+
+主代理实际运行 Windows / Python 3.13.11，整组 90 秒上限：
+
+- `python -m unittest discover -v`：**110 项通过，31.170 秒**。
+- `python examples/lumos_demo.py`、`python examples/notion_demo.py`：通过，均隔离且使用模拟远端。
+- 整组 **37.201 秒**，退出码 0。真实 Notion 结果以上述独立观察为依据，测试不能代替真实使用证据。
+- 15 份 Markdown 的本地链接与 `git diff --check` 通过；六个远端操作逐一读回均 verified，绑定、状态收尾及接续回执独立读取通过。
+
+### 证据、恢复与剩余范围
+
+正式记录在用户本轮明确的外部 Workloom 空间，操作键前缀为 `20261206-p1-`：`capture-bind`；`capture-pending-filter` / `capture-processed-filter`；`todo-distribute`；`todo-close`；`todo-progress`；`project-entry-layout`。绑定回执已核验，六个远端操作均 verified。用 notion-operation/receipt/source 继续追溯，不把历史回执当当前 Notion。
+
+一次性原文、操作参数、原始/规范化快照集中在 `%LOCALAPPDATA%/Temp/workloom-20261206-p1-acceptance`，目录说明列用途与保留要求。正式证据已通过 ingest 保存，未把真实正文、UUID 清单、凭据或临时 JSON 放进 Git；本轮未新增临时 Python 文件，未清理旧恢复材料。
+
+剩余：有真实事项时验证 Task/Project/Note 模板创建、项目内/全局新建的归属、Task—Note 反向同步，以及模板等待/人工编辑等真实接续。没有为覆盖这些场景制造业务页。Capture 原文保留/清理策略、视觉优化、lark-cli 和 Obsidian 仍按 TODO 推进。
+
 ## 2026-12-06：P0 Task—Note 关联与项目上下文创建
 
 主代理实现并最终验收；sol medium 子代理仅只读审查，未改仓库或操作正式数据。复用 lumos.py 和 notion.py，补充 tests/test_relations.py，同步 AGENTS、README、当前设计、业务/维护协议、TODO 和审查记录。没有新增 CLI 命令、表、依赖或 Notion 属性。
