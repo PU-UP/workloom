@@ -10,7 +10,7 @@ from . import __version__
 from .domain import WorkloomError, require, strict_json
 from .service import MAX_SOURCE_BYTES, Workspace
 
-NOTION_WRITES = ("notion-bind", "notion-plan", "notion-maintenance-plan", "notion-attempt", "notion-verify", "notion-reconcile",
+NOTION_WRITES = ("notion-maintenance-plan", "notion-attempt", "notion-verify", "notion-reconcile",
                 "lumos-bind", "lumos-plan", "lumos-attempt", "lumos-verify", "lumos-repair")
 
 
@@ -42,36 +42,13 @@ def parser():
     operations.add_argument("--offset", type=int, default=0)
     for name in ("init", "status"):
         commands.add_parser(name)
-    resume = commands.add_parser("resume")
-    resume.add_argument("--today", required=True, help="Explicit local YYYY-MM-DD")
-    selection = resume.add_mutually_exclusive_group()
-    selection.add_argument("--topic", dest="topic_id")
-    selection.add_argument("--kind", choices=("mainline", "project", "architecture", "knowledge"))
-    resume.add_argument("--limit", type=int, default=20)
-    resume.add_argument("--offset", type=int, default=0)
-    resume.add_argument("--related-offset", type=int, default=0)
-    resume.add_argument("--item-offset", type=int, default=0)
-    resume.add_argument("--mainline-offset", type=int, default=0)
-    capture = commands.add_parser("capture-document")
-    capture.add_argument("--provider", required=True, choices=("notion", "obsidian"))
-    capture.add_argument("--file", required=True)
-    capture.add_argument("--locator", required=True)
-    capture.add_argument("--title", required=True)
-    capture.add_argument("--coverage", required=True, help="Exact capture scope, omissions and method")
-    capture.add_argument("--actor", required=True)
-    capture.add_argument("--key", required=True)
-    compare = commands.add_parser("compare-document")
-    compare.add_argument("topic_id")
-    compare.add_argument("source_id")
-    compare.add_argument("--limit", type=int, default=20)
-    compare.add_argument("--offset", type=int, default=0)
     for name in ("index", "sources", "history"):
-        command = commands.add_parser(name)
+        command = commands.add_parser(name, help="Read-only historical topics" if name != "sources" else "Evidence source index")
         command.add_argument("--limit", type=int, default=20)
         command.add_argument("--offset", type=int, default=0)
         if name == "history":
             command.add_argument("topic_id")
-    topic = commands.add_parser("topic")
+    topic = commands.add_parser("topic", help="Read an immutable historical topic; never current Notion state")
     topic.add_argument("topic_id")
     topic.add_argument("--version", type=int)
     source = commands.add_parser("source")
@@ -83,12 +60,6 @@ def parser():
     ingest.add_argument("--title", required=True)
     ingest.add_argument("--kind", required=True, choices=("conversation", "document", "feedback", "agent_note"))
     ingest.add_argument("--origin", required=True, help="Honest description of where this exact captured text came from")
-    for name in ("validate", "commit"):
-        command = commands.add_parser(name)
-        command.add_argument("--file", required=True, help="UTF-8 JSON change request")
-        if name == "commit":
-            command.add_argument("--key", required=True)
-            command.add_argument("--actor", required=True)
     ingest.add_argument("--key", required=True)
     ingest.add_argument("--actor", required=True)
     receipt = commands.add_parser("receipt")
@@ -130,16 +101,6 @@ def execute(args):
         return workspace.initialize()
     if command == "status":
         return workspace.status()
-    if command == "resume":
-        return workspace.resume(today=args.today, topic_id=args.topic_id, kind=args.kind, limit=args.limit,
-                                offset=args.offset, related_offset=args.related_offset,
-                                item_offset=args.item_offset, mainline_offset=args.mainline_offset)
-    if command == "capture-document":
-        from .knowledge import capture
-        return capture(workspace, provider=args.provider, file=args.file, locator=args.locator, title=args.title,
-                       coverage=args.coverage, actor=args.actor, key=args.key)
-    if command == "compare-document":
-        return workspace.compare_document(args.topic_id, args.source_id, args.limit, args.offset)
     if command in ("index", "sources"):
         return getattr(workspace, command)(args.limit, args.offset)
     if command == "history":
@@ -151,11 +112,6 @@ def execute(args):
     if command == "ingest":
         return workspace.ingest(read_file(args.file), title=args.title, kind=args.kind, origin=args.origin,
                                 actor=args.actor, key=args.key)
-    if command in ("validate", "commit"):
-        request = strict_json(read_file(args.file))
-        if command == "validate":
-            return workspace.validate(request)
-        return workspace.commit(request, actor=args.actor, key=args.key)
     if command == "receipt":
         return workspace.receipt(args.key)
     if command == "backup":

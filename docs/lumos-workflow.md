@@ -1,12 +1,12 @@
 # Lumos：匹配、整理与默认模板创建
 
-2026-12-05，阶段 B/C 的宿主执行闭环。Workspace 和 CLI 校验业务结构、生成连接器调用参数、保存执行回执；Lumos 作为 external agent 负责理解用户、读实际内容、语义判断和调用 Notion。没有增加内置模型或后台同步。所有样例及自动测试使用虚构记录。
+当前日常业务的唯一入口。Workspace 和 CLI 校验业务结构、生成连接器调用参数、保存执行回执；Lumos 作为 external agent 负责理解用户、读实际内容、语义判断和调用 Notion。没有内置模型或后台同步。所有样例及自动测试使用虚构记录。旧本地业务写入及 notion-bind/notion-plan 已移除。
 
 ## 分工与命令
 
 | 命令 | 作用 |
 | --- | --- |
-| lumos-bind --file JSON --actor A --key K | 一次绑定 Task/Project/Note 三个明确 data source ID；与已有 Task 绑定必须一致 |
+| lumos-bind --file JSON --actor A --key K | 一次绑定 Task/Project/Note 三个明确 data source ID；新空间直接使用，若有旧 notion_bind 回执须与其中 Task 范围一致 |
 | lumos-context PAGE_ID | 返回上次核验采用的内容、版本及精确观察引用；不冒充当前 Notion |
 | lumos-match --file JSON | 在已捕获候选中查找；返回匹配/歧义/未匹配/未读完，不写远端 |
 | lumos-plan --file JSON --actor A --key K | 生成已有对象整理或模板创建计划，执行内容版本与工作线校验 |
@@ -15,11 +15,11 @@
 | lumos-repair --file JSON --actor A --key K | 明确拒绝且独立核实后，准备部分成功的剩余改动；不派发 |
 | notion-operation / notion-operations | 继续作为统一恢复入口，包含 Lumos 的所有阶段 |
 
-全局 `--workspace` 在子命令前。新命令复用不可变 receipts 和独立连接回执核验，没有新表。仅当前 attempt 返回 dispatch=true 才依序执行 calls；恢复读取和同键重放不会返回可再次执行的 calls。每个新阶段事件用新 key，原请求重试保留原 key/actor/内容。
+全局 `--workspace` 在子命令前。复用不可变 receipts 和独立连接回执核验，没有新表。仅当前 attempt 返回 dispatch=true 才依序执行 calls；恢复读取和同键重放不会返回可再次执行的 calls。每个新阶段事件用新 key，原请求重试保留原 key/actor/内容。
 
 ## 对话处理顺序
 
-1. 捕获本轮实际用户原文，单独保存 Agent 整理稿；恢复尚未完成的操作。确定用户在说新事项、旧进展、时间调整还是新结论，不能把想法变成承诺。
+1. 用 status 核对空间、notion-operations 分页恢复未结操作；按 sources/source 查相关 agent_note 接续，再读当前 Notion。捕获实际用户原文并单独保存 Agent 整理稿。确定用户在说新事项、旧进展、时间调整还是新结论，不能把想法变成承诺。
 2. 读当前 schema、相关页面和必要候选；Note 先用 lumos-context 找到已采用快照。捕获范围限于三个绑定数据源，读取足够的相关正文，禁止扫描整个工作区。
 3. Lumos 从自然语言提取**事项指称**和已确定的项目上下文；query.text 不是未经解释的整段用户指令。稳定 page ID 优先。完整候选里，项目上下文与唯一完整名称/别名匹配可自动选中；只有标题或模糊相似度时仅列候选。标点保留，1.2 与 12 不等价。
 4. 如需语义匹配，Lumos 对照候选正文、产品/工作线、目标和来源，提交 selection 的 page_id、reason、refs；不能覆盖用户明确指定的 ID/项目。不能确定就保留待整理，不编造身份，也不因未匹配就自动新建。

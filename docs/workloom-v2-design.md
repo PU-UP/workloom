@@ -18,7 +18,7 @@
 | 三库绑定 | 当前 lumos-bind 仅绑定 Task/Project/Note；四库工作台还包括尚未接入业务接口的 Capture |
 | 内容版本 / 操作版本 | Note 属性“版本”表示实质内容版本；expected_version 表示本地执行记录版本，两者不能混用 |
 
-Notion 是四类对象当前内容的权威；SQLite 保存来源、采用快照、执行计划和回执，不另建当前任务库。v1 topics/versions 为兼容历史，不能覆盖当前 Notion。数据库名称供人阅读，稳定 data source ID 确定访问范围；按实时 schema 映射字段，不因改名换绑或新建数据库。
+Notion 是四类对象当前内容的权威；SQLite 保存来源、采用快照、执行计划和回执，不另建当前任务库。v1 topics/versions 仅为只读历史，生产写入机制已删除；保留原表格式供证据读取及备份恢复，不做正式空间迁移。数据库名称供人阅读，稳定 data source ID 确定访问范围；按实时 schema 映射字段，不因改名换绑或新建数据库。
 
 ## 2. 当前属性基线
 
@@ -59,12 +59,12 @@ Capture 已有用户设置的默认模板，当前名称仍含历史词“【Inb
 
 ## 5. 已实现、待实现与恢复
 
-日常业务走 lumos-plan → lumos-attempt → 宿主远端执行 → lumos-verify；schema/view/template 的授权维护走 notion-maintenance-plan → notion-attempt → 远端执行 → notion-verify。基础 Task 更新入口保留兼容，不得借维护入口绕过业务规则。
+日常业务只走 lumos-plan → lumos-attempt → 宿主远端执行 → lumos-verify；schema/view/template 的授权维护走 notion-maintenance-plan → notion-attempt → 远端执行 → notion-verify。基础 Task 的 notion-bind/notion-plan 已移除，旧已登记计划仅保留核验和接续路径；不得借维护入口绕过业务规则。
 
 已实现：三库绑定、候选匹配、正文整理、Task 开始日期、Project 状态/父子维护、Note 版本、三类默认模板创建/填充及失败恢复。Task—Note 关系写入与 Capture 分发/状态尚未接入 lumos-*。配置已存在不等于业务流程已验收，真实新建在实际事项出现时验证，不制造测试业务记录。
 
 写前重读、最小变更、稳定幂等键、独立读回不可省略。dispatch=true 只授权本次派发；unknown 先核对实际远端，不能盲目重建。ready 仅表示模板阶段完成，verified 才表示本次观察与预期一致；不承诺远端原子性或后台持续有效。
 
-历史采用快照按原始来源读取，不用新 schema 重验旧数据；新计划仍须当前格式及范围校验。v1 本地主题 commit、Git commit、Notion 执行核验是三种不同动作。接续写清实际成果、剩余项、下一步和证据位置；源码外 agent_note 可记录 Ops 接续，不把它说成已更新 v1 主题 checkpoint。
+历史采用快照按原始来源读取，不用新 schema 重验旧数据；新计划仍须当前格式及范围校验。Git commit 是源码提交，旧本地主题 commit 命令已移除；Notion 执行核验是独立动作。接续用 agent_note 写清成果、剩余项、下一步和证据位置，按 sources/source 读取；不再维护本地 checkpoint/提醒状态机。
 
 单用户、小规模并发；没有内置模型、后台同步、多用户鉴权或全文搜索服务。日期范围/时分秒尚不支持 lumos 日期写入，不得静默截断。Capture 业务处理、关联便捷入口、仓库精简、外部工具试点及体验验收集中在 [TODO](notion-first-backlog.md)。

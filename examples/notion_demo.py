@@ -1,4 +1,4 @@
-"""Isolated host simulation via separate CLI processes; never contacts Notion."""
+"""Simulate explicit Notion maintenance via isolated CLI processes."""
 
 import json
 from pathlib import Path
@@ -35,18 +35,21 @@ def main():
                        "--key", key)["ref"]
 
         cli("init")
-        ds, page = str(uuid4()), str(uuid4())
-        mutate("notion-bind", {"data_source_id": ds, "concern_property": "关心日期", "completed_property": "完成"}, "bind")
-        remote = {"page_id": page, "data_source_id": ds, "concern_on": "2026-12-04", "completed": False, "progress": None}
-        user = capture("Please review next Friday.", "user", "conversation")
+        remote = {"page_id": str(uuid4()), "kind": "template", "values": {"body": "## Current progress"}}
+        user = capture("Please add a review section to this template.", "user", "conversation")
         baseline = capture(json.dumps(remote), "baseline")
-        mutate("notion-plan", {"baseline_ref": baseline, "changes": {"concern_on": "2026-12-11"}, "refs": [user]}, "plan")
+        expected = {"body": "## Current progress\n\n## Review"}
+        mutate("notion-maintenance-plan", {"baseline_ref": baseline, "changes": expected,
+            "refs": [user], "reason": "Add the requested review heading to the selected template"}, "plan")
         before = capture(json.dumps(remote), "before")
         request = {"operation_key": "plan", "expected_version": 1, "observation_ref": before}
         attempted = mutate("notion-attempt", request, "attempt")
         assert attempted["dispatch"] is True
         # Fake host applies only the semantic patch; this is not a Notion API adapter.
-        remote["concern_on"] = attempted["patch"]["properties"]["关心日期"]
+        patch = attempted["patch"]
+        assert patch["target_id"] == remote["page_id"] and patch["kind"] == remote["kind"]
+        remote["values"].update(patch["values"])
+        assert remote["values"] == expected
         assert mutate("notion-attempt", request, "attempt")["dispatch"] is False
         after = capture(json.dumps(remote), "after")
         result = mutate("notion-verify", {"operation_key": "plan", "expected_version": 2, "observation_ref": after}, "verify")

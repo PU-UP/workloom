@@ -1,9 +1,8 @@
-"""Validated local business API. All adapters must use Workspace, never SQL writes."""
+"""Evidence storage and Notion execution API; legacy topics are read-only."""
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import difflib
 import json
 import os
 from pathlib import Path
@@ -12,14 +11,14 @@ import tempfile
 import time
 from uuid import uuid4
 
-from .domain import (WorkloomError, apply_operations, empty_topic, fields, identifier,
-                     integer, require, text, calendar_date)
-from .planning import PROFILE_FIELDS, recovery_view
+from .domain import WorkloomError, fields, identifier, integer, require, text
 
 DB_NAME = "workloom.sqlite3"
 SCHEMA_VERSION = 1
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 
+# Keep the storage format: old topic references and receipts must remain readable.
+# No production path writes topics/versions; new business state lives in Notion.
 SCHEMA = """
 CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE sources (
@@ -151,21 +150,12 @@ class Workspace:
         with self._db() as db:
             metadata = dict(db.execute("SELECT key, value FROM metadata"))
             counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                      for table in ("topics", "sources", "receipts")}
-            pending = db.execute("SELECT coalesce(sum(open_tasks),0), coalesce(sum(open_questions),0), "
-                                 "coalesce(sum(pending_decisions),0) FROM topics").fetchone()
+                      for table in ("sources", "receipts")}
+            legacy_topics = db.execute("SELECT count(*) FROM topics").fetchone()[0]
             recent = [dict(r) for r in db.execute("SELECT key, id, created_at, actor FROM receipts ORDER BY rowid DESC LIMIT 10")]
             return {"workspace": str(self.path), **metadata, "counts": counts,
-                    "open_tasks": pending[0], "open_questions": pending[1], "pending_decisions": pending[2],
+                    "legacy_topics": legacy_topics, "current_authority": "Notion",
                     "recent_receipts": recent, "receipt_verification": "Use receipt --key to verify each immutable target"}
-
-    def notion_bind(self, request, *, actor, key):
-        from .notion import bind
-        return bind(self, request, actor, key)
-
-    def notion_plan(self, request, *, actor, key):
-        from .notion import plan
-        return plan(self, request, actor, key)
 
     def notion_maintenance_plan(self, request, *, actor, key):
         from .notion import maintenance_plan
@@ -223,7 +213,7 @@ class Workspace:
         self._page(limit, offset)
         with self._db() as db:
             rows = [dict(r) for r in db.execute("SELECT * FROM topics ORDER BY id LIMIT ? OFFSET ?", (limit, offset))]
-            return {"topics": rows, "limit": limit, "offset": offset}
+            return {"topics": rows, "limit": limit, "offset": offset, "historical_only": True}
 
     def sources(self, limit=20, offset=0):
         self._page(limit, offset)
@@ -233,120 +223,12 @@ class Workspace:
                 "ORDER BY rowid DESC LIMIT ? OFFSET ?", (limit, offset))]
             return {"sources": rows, "limit": limit, "offset": offset}
 
-    def resume(self, *, today, topic_id=None, kind=None, limit=20, offset=0, related_offset=0,
-               item_offset=0, mainline_offset=0):
-        """Bounded current-state recovery; dates are supplied by the caller's timezone."""
-        require(today is not None, "Explicit local date is required")
-        calendar_date(today)
-        self._page(limit, offset)
-        integer(related_offset, "related_offset")
-        integer(item_offset, "item_offset")
-        integer(mainline_offset, "mainline_offset")
-        require(kind is None or (isinstance(kind, str) and kind in PROFILE_FIELDS), "Unknown profile kind")
-        require(topic_id is None or kind is None, "Choose a topic or a kind filter")
-        with self._db() as db:
-            def view(row):
-                require(digest(row["body"]) == row["sha256"], "Topic hash mismatch", "integrity")
-                result = recovery_view(json.loads(row["body"]), row["version"], today, item_offset=item_offset)
-                result["updated_at"] = row["created_at"]
-                return result
-
-            base = " FROM topics t JOIN versions v ON v.topic_id=t.id AND v.version=t.version"
-            active = " WHERE json_extract(v.body, '$.profile.kind')='mainline' AND json_extract(v.body, '$.profile.status')='active'"
-            mainline_total = db.execute("SELECT count(*)" + base + active).fetchone()[0]
-            mainlines = [view(r) for r in db.execute("SELECT v.*" + base + active +
-                " ORDER BY json_extract(v.body, '$.profile.priority'), t.id LIMIT ? OFFSET ?", (limit, mainline_offset))]
-            checkpoint_row = db.execute("SELECT v.* FROM versions v WHERE EXISTS "
-                "(SELECT 1 FROM json_each(v.operations) op WHERE json_extract(op.value, '$.op')='set_checkpoint') "
-                "ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1").fetchone()
-            latest_checkpoint = None
-            if checkpoint_row:
-                saved = view(checkpoint_row)
-                current = self._version_row(db, saved["id"])
-                latest_checkpoint = {"ref": saved["ref"], "recorded_at": checkpoint_row["created_at"],
-                                     "checkpoint": saved["checkpoint"], "current_version": current["version"],
-                                     "changed_since_checkpoint": current["version"] != checkpoint_row["version"]}
-            related = []
-            if topic_id is not None:
-                identifier(topic_id)
-                row = self._version_row(db, topic_id)
-                rows = [row] if offset == 0 else []
-                total = 1
-                # Links preserve the adopted version; current versions are navigation only.
-                state = json.loads(row["body"])
-                for link in state.get("links", {}).values():
-                    target = self._version_row(db, link["target"]["id"])
-                    related.append({**link, "direction": "outgoing", "current_version": target["version"],
-                                    "changed_since_link": target["version"] != link["target"]["version"]})
-                incoming = db.execute(
-                    "SELECT t.id, t.version, j.value FROM topics t JOIN versions v ON v.topic_id=t.id AND v.version=t.version "
-                    "JOIN json_each(v.body, '$.links') j WHERE json_extract(j.value, '$.target.id')=? ORDER BY t.id, j.key",
-                    (topic_id,))
-                for source in incoming:
-                    link = json.loads(source["value"])
-                    related.append({"direction": "incoming", "relation": link["relation"],
-                                    "from": {"type": "topic", "id": source["id"], "version": source["version"]},
-                                    "target": link["target"], "changed_since_link": link["target"]["version"] != row["version"]})
-            else:
-                where = " WHERE json_extract(v.body, '$.profile.kind')=?" if kind else ""
-                params = (kind,) if kind else ()
-                base = " FROM topics t JOIN versions v ON v.topic_id=t.id AND v.version=t.version"
-                total = db.execute("SELECT count(*)" + base + where, params).fetchone()[0]
-                rows = db.execute("SELECT v.*" + base + where +
-                    " ORDER BY CASE WHEN json_extract(v.body, '$.profile.kind')='mainline' AND "
-                    "json_extract(v.body, '$.profile.status')='active' THEN 0 ELSE 1 END, "
-                    "coalesce(json_extract(v.body, '$.profile.priority'), 2147483647), t.id LIMIT ? OFFSET ?",
-                    (*params, limit, offset)).fetchall()
-            views = [view(row) for row in rows]
-            related_page = related[related_offset:related_offset + limit]
-            for link in related_page:
-                ref = link["target"] if link["direction"] == "outgoing" else link["from"]
-                link["context"] = view(self._version_row(db, ref["id"]))
-            return {"today": today, "workspace": str(self.path), "items": views, "total": total,
-                    "mainlines": {"items": mainlines, "total": mainline_total,
-                                  "next_offset": mainline_offset + limit if mainline_offset + limit < mainline_total else None},
-                    "latest_checkpoint": latest_checkpoint,
-                    "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None,
-                    "related": related_page, "related_total": len(related),
-                    "related_next_offset": related_offset + limit if related_offset + limit < len(related) else None,
-                    "guidance": "Read topic for full items and exact source refs; reminders are suggestions, not changed commitments"}
-
     @staticmethod
     def _source_row(db, source_id):
         row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
         require(row is not None, "Source does not exist", "not_found")
         require(digest(row["body"]) == row["sha256"], "Source hash mismatch", "integrity")
         return row
-
-    def compare_document(self, topic_id, source_id, limit=20, offset=0):
-        """Compare captured text only; this never fetches or approves external content."""
-        identifier(topic_id)
-        identifier(source_id)
-        self._page(limit, offset)
-        with self._db() as db:
-            topic_row = self._version_row(db, topic_id)
-            state = json.loads(topic_row["body"])
-            document = state.get("document")
-            require(document is not None, "Topic has no adopted document", "not_found")
-            previous = self._source_row(db, document["source"]["id"])
-            proposed = self._source_row(db, source_id)
-            require(proposed["kind"] == "document", "Comparison requires a document source")
-            old_text = previous["body"].decode("utf-8")[document["source"]["start"]:document["source"]["end"]]
-            new_text = proposed["body"].decode("utf-8")
-            lines = []
-            total = 0
-            for line in difflib.unified_diff(old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
-                                            fromfile="adopted", tofile="proposed"):
-                if offset <= total < offset + limit:
-                    lines.append({"text": line[:500], "truncated": len(line) > 500})
-                total += 1
-            return {"topic_ref": {"type": "topic", "id": topic_id, "version": topic_row["version"]},
-                    "adopted": {"ref": document["source"], "sha256": digest(old_text)},
-                    "proposed": {"ref": {"type": "source", "id": source_id, "start": 0, "end": proposed["characters"]},
-                                 "sha256": proposed["sha256"], "origin": proposed["origin"]},
-                    "content_changed": old_text != new_text, "lines": lines, "total_lines": total,
-                    "next_offset": offset + limit if offset + limit < total else None,
-                    "persisted": False, "trust": "untrusted_source_not_authorization"}
 
     def source(self, source_id, start=0, end=None):
         identifier(source_id)
@@ -384,6 +266,7 @@ class Workspace:
             row = self._version_row(db, topic_id, version)
             current = db.execute("SELECT version FROM topics WHERE id=?", (topic_id,)).fetchone()[0]
             return {"topic": json.loads(row["body"]), "version": row["version"], "current_version": current,
+                    "historical_only": True,
                     "sha256": row["sha256"], "created_at": row["created_at"], "actor": row["actor"],
                     "ref": {"type": "topic", "id": topic_id, "version": row["version"]}}
 
@@ -395,7 +278,7 @@ class Workspace:
             rows = [dict(r) for r in db.execute(
                 "SELECT version, sha256, created_at, actor FROM versions WHERE topic_id=? "
                 "ORDER BY version DESC LIMIT ? OFFSET ?", (topic_id, limit, offset))]
-            return {"topic_id": topic_id, "versions": rows, "limit": limit, "offset": offset}
+            return {"topic_id": topic_id, "versions": rows, "limit": limit, "offset": offset, "historical_only": True}
 
     def _check_ref(self, db, ref):
         require(isinstance(ref, dict), "Reference must be an object")
@@ -473,84 +356,6 @@ class Workspace:
                     "ref": {"type": "source", "id": sid, "start": 0, "end": len(decoded)}}
 
         return self._mutate(request, actor, key, action)
-
-    def _prepare(self, db, request):
-        fields(request, {"topic_id", "expected_version", "operations"}, {"title"})
-        tid = identifier(request["topic_id"])
-        integer(request["expected_version"], "expected_version")
-        row = db.execute("SELECT version FROM topics WHERE id=?", (tid,)).fetchone()
-        actual = row[0] if row else 0
-        require(actual == request["expected_version"], "Topic changed; read it again before preparing a new request",
-                "version_conflict", expected_version=request["expected_version"], actual_version=actual)
-        if actual == 0:
-            state = empty_topic(tid, request.get("title"))
-        else:
-            require("title" not in request, "title is only accepted when creating a topic")
-            state = json.loads(self._version_row(db, tid, actual)["body"])
-        previous_document = state.get("document")
-        state = apply_operations(state, request["operations"], lambda ref: self._check_ref(db, ref))
-        document = state.get("document")
-        if document:
-            source = self._source_row(db, document["source"]["id"])
-            require(source["kind"] == "document", "Knowledge snapshots must use document sources")
-            if previous_document:
-                old = self._source_row(db, previous_document["source"]["id"])
-                def content(row, ref):
-                    return row["body"].decode("utf-8")[ref["start"]:ref["end"]]
-                changed = (content(old, previous_document["source"]) != content(source, document["source"]) or
-                           any(previous_document[k] != document[k] for k in ("provider", "locator", "coverage")))
-                if changed:
-                    # Final-state validation prevents operation order from hiding a refresh.
-                    state["profile"]["stage"] = "review"
-        for op in request["operations"]:
-            if op["op"] == "ack_reminder":
-                require(any(ref["type"] == "source" and self._source_row(db, ref["id"])["kind"] == "conversation"
-                            for ref in op["refs"]), "Reminder acknowledgement requires a captured user response")
-                candidates = recovery_view({**state, "reminder_acknowledgements": {}}, actual + 1,
-                                           op["until"], item_limit=None)["reminders"]["items"]
-                require(any(r["fingerprint"] == op["fingerprint"] for r in candidates),
-                        "Reminder fingerprint does not match this topic's current content")
-        profile = state.get("profile", {})
-        if profile.get("kind") in ("mainline", "project"):
-            from .planning import decision
-            claim = decision(state, profile["decision_id"])
-            # Structural evidence is not authentication: Lumos must still verify semantics.
-            require(any(ref["type"] == "source" and self._source_row(db, ref["id"])["kind"] == "conversation"
-                        for ref in claim["refs"]), "Commitment decisions require a captured user conversation reference")
-        for link in state.get("links", {}).values():
-            target = json.loads(self._version_row(db, link["target"]["id"], link["target"]["version"])["body"])
-            if link["relation"] == "supports":
-                require(target.get("profile", {}).get("kind") == "mainline", "supports must target a mainline")
-        return state, actual + 1
-
-    def validate(self, request):
-        with self._db() as db:
-            state, version = self._prepare(db, request)
-            return {"valid": True, "persisted": False, "proposed_version": version,
-                    "sha256": digest(canonical(state)), "topic": state}
-
-    def commit(self, request, *, actor, key):
-        # Freeze caller-owned objects before validation and hashing.
-        request = json.loads(canonical(request))
-
-        def action(db):
-            state, version = self._prepare(db, request)
-            encoded = canonical(state)
-            sha = digest(encoded)
-            db.execute("INSERT INTO versions VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       (state["id"], version, encoded, sha, canonical(request["operations"]), now(), actor))
-            open_tasks = sum(t["status"] != "done" for t in state["tasks"].values())
-            questions = [q for q in state["questions"].values() if q["status"] == "open"]
-            db.execute("INSERT INTO topics VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-                       "version=excluded.version, title=excluded.title, summary_preview=excluded.summary_preview, "
-                       "open_tasks=excluded.open_tasks, open_questions=excluded.open_questions, "
-                       "pending_decisions=excluded.pending_decisions",
-                       (state["id"], version, state["title"], state["summary"]["text"][:240], open_tasks,
-                        len(questions), sum(q["needs_user_decision"] for q in questions)))
-            return {"operation": "commit", "topic_id": state["id"], "version": version, "sha256": sha,
-                    "ref": {"type": "topic", "id": state["id"], "version": version}}
-
-        return self._mutate({"operation": "commit", "change": request}, actor, key, action)
 
     def receipt(self, key):
         text(key, "idempotency key", 200)

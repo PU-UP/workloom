@@ -10,6 +10,7 @@ from uuid import uuid4, UUID
 from workloom.domain import WorkloomError
 from workloom.service import Workspace
 from workloom.lumos import TYPES
+from workloom.notion import _record
 
 
 def fixture(kind, scope, project):
@@ -583,9 +584,32 @@ class LumosTests(unittest.TestCase):
         self.assertEqual(result["record"]["state"], "conflict")
         self.assertFalse(result["dispatch"])
 
-    def test_legacy_binding_cannot_expand_task_scope(self):
-        self.fails(lambda: self.ws.notion_bind({"data_source_id": str(uuid4()), "concern_property": "关心日期",
-            "completed_property": "完成"}, actor=self.actor, key="wrong-scope"), "conflict")
+    def test_lumos_binding_respects_historical_task_scope(self):
+        workspace = Workspace(Path(self.temp.name) / "legacy")
+        workspace.initialize()
+        binding = {"data_source_id": self.scope["Task"], "concern_property": "关心日期", "completed_property": "完成"}
+        workspace._mutate({"operation": "notion_bind", "binding": binding}, self.actor, "old-bind",
+                          lambda db: _record("notion_bind", binding))
+        changed_scope = {**self.scope, "Task": str(uuid4())}
+        self.fails(lambda: workspace.lumos_bind(changed_scope, actor=self.actor, key="wrong-scope"), "conflict")
+        self.assertEqual(workspace.lumos_bind(self.scope, actor=self.actor, key="bind")["record"], self.scope)
+        self.assertEqual(workspace.receipt("old-bind")["record"], binding)
+
+    def test_lumos_edit_respects_a_pending_legacy_task_plan(self):
+        obs = self.observation()
+        page_id = obs["pages"][0]["page_id"]
+        data_source_id = self.scope["Task"]
+        baseline = self.capture({"page_id": page_id, "data_source_id": data_source_id,
+                                 "concern_on": None, "completed": False, "progress": None})
+        old = {"baseline_ref": baseline, "changes": {"completed": True}, "refs": [self.user]}
+        record = {"operation_key": "old-plan", "version": 1, "state": "planned", "page_id": page_id,
+                  "data_source_id": data_source_id, "baseline_ref": baseline, "refs": [self.user],
+                  "before": {"completed": False}, "after": old["changes"], "observation_ref": None}
+        self.ws._mutate({"operation": "notion_plan", "request": old}, self.actor, "old-plan",
+                        lambda db: _record("notion_update", record))
+        request = self.request(obs, {"completed": True})
+        self.fails(lambda: self.ws.lumos_plan(request, actor=self.actor, key="new-plan"), "conflict")
+        self.assertEqual(self.ws.notion_operation("old-plan")["record"], record)
 
     def test_stale_candidate_project_context_rejected_before_plan(self):
         for kind in ("Task", "Note", "Project"):

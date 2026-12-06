@@ -1,5 +1,19 @@
 # Lumos 阶段 B/C：一致性 review 与接续
 
+## 2026-12-06：P0 实质精简验收
+
+按用户要求删除 v1 本地业务引擎和重复新计划入口，而非仅隐藏命令。日常业务只保留 lumos-*，notion-* 用于显式维护、统一 journal 和已登记旧 Task 计划恢复。旧主题保留 index/topic/history 只读，输出明确历史语义；旧结构不再派生当前工作摘要。
+
+删除清单：domain 的主题操作、service 的 _prepare/validate/commit/resume/compare_document、planning.py、knowledge.py、旧 session/planning 演示与规划测试；notion.bind/plan 生产函数及 CLI/Workspace 入口均移除。旧产品/规划/设计文档删除，保留协议重写为当前证据和执行恢复说明。无新框架、依赖、迁移器或数据库表。
+
+保留理由：source/receipt 及旧版本引用必须仍可核验；旧 Notion planned/attempted/unknown 可能尚未结束，删除其恢复分支会卡住新业务或诱发重建。因此仅保留旧已登记计划的绑定读取、观察验证与派发/核验；生产代码不能创建新的旧计划。原 schema 不变，无需读写正式空间做迁移。
+
+两名 sol medium 子代理承担依赖梳理与指定文件实现，一名交叉复核另一条路径；主代理逐项审查改动，并运行完整 76 项测试与两个保留演示，全部通过。旧格式样例验证、进程中断、备份恢复与重复派发检查均使用隔离虚构数据。详见 verification.md。
+
+验收结论：未发现阻断本次精简提交的已知问题。正式数据/Notion 未访问，旧临时产物未清理；Capture 处理与 Task—Note 关系写入仍为后续 P0。接续按 sources 中的 agent_note、notion-operations 和当前 Notion 完成，不恢复已删除的本地业务状态机。
+
+以下为精简前审查历史，仅描述当时提交。
+
 ## 2026-12-06：当前命名、规则与提交审查
 
 范围：当前仓库规则/术语/待办、未提交实现及 Workspace/CLI 调用链，重点是最近项目模型调整；按单用户、少量并发会话审查。读取指定四库 schema、四个默认模板和必要项目属性；未扫描全 Notion、旧 Lumos 仓库或人员资料。以下历史段落只记录 12 月 5 日状态，不能作为现行字段规则。

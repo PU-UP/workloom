@@ -37,31 +37,13 @@ def _decode(row):
     return value
 
 
-def _binding(db):
+def _legacy_binding(db):
     row = _rows(db, "notion_bind").fetchone()
-    require(row is not None, "Bind the intended Notion task data source first", "not_found")
+    require(row is not None, "Historical Task binding is missing", "not_found")
     return _decode(row)["record"]
 
 
-def bind(ws, request, actor, key):
-    request = json.loads(canonical(request))
-    fields(request, {"data_source_id", "concern_property", "completed_property"})
-    notion_id(request["data_source_id"])
-    for name in ("concern_property", "completed_property"):
-        text(request[name], name, 200)
-    require(request["concern_property"] != request["completed_property"], "Property names must differ")
-
-    def action(db):
-        require(_rows(db, "notion_bind").fetchone() is None,
-                "Binding already exists; changing scope requires a separate migration", "already_exists")
-        lumos = _rows(db, "lumos_bind").fetchone()
-        if lumos:
-            require(_decode(lumos)["record"]["Task"] == request["data_source_id"], "Lumos Task scope differs", "conflict")
-        return _record("notion_bind", request)
-    return ws._mutate({"operation": "notion_bind", "binding": request}, actor, key, action)
-
-
-def _snapshot(ws, db, ref, binding):
+def _legacy_task_snapshot(ws, db, ref, binding):
     fields(ref, {"type", "id", "start", "end"})
     require(ref["type"] == "source", "Snapshot must reference a captured document")
     ws._check_ref(db, ref)
@@ -136,45 +118,6 @@ def maintenance_plan(ws, request, actor, key):
     return ws._mutate({"operation": "notion_maintenance_plan", "request": request}, actor, key, action)
 
 
-def plan(ws, request, actor, key):
-    request = json.loads(canonical(request))
-    fields(request, {"baseline_ref", "changes", "refs"})
-    changes = request["changes"]
-    fields(changes, set(), {"concern_on", "completed", "progress"})
-    require(bool(changes), "At least one task change is required")
-    if "concern_on" in changes:
-        calendar_date(changes["concern_on"])
-    if "completed" in changes:
-        require(type(changes["completed"]) is bool, "completed must be boolean")
-    if "progress" in changes:
-        text(changes["progress"], "progress")
-
-    def action(db):
-        baseline = _snapshot(ws, db, request["baseline_ref"], _binding(db))
-        pending = db.execute("SELECT 1 FROM receipts r WHERE json_extract(r.result, '$.operation')='notion_update' "
-            "AND json_extract(r.result, '$.record.page_id')=? "
-            "AND json_extract(r.result, '$.record.state') IN ('planned','ready','attempted','unknown') "
-            "AND r.rowid=(SELECT max(s.rowid) FROM receipts s WHERE "
-            "json_extract(s.result, '$.operation')='notion_update' AND "
-            "json_extract(s.result, '$.record.operation_key')=json_extract(r.result, '$.record.operation_key'))",
-            (baseline["page_id"],)).fetchone()
-        require(pending is None, "Resolve the outstanding operation for this page before making another plan", "conflict")
-        references(request["refs"], lambda ref: ws._check_ref(db, ref))
-        if "progress" in changes:
-            require(baseline["progress"] is not None, "Select an existing progress block; creation is not supported")
-        before = {k: baseline[k] for k in changes}
-        after = dict(before)
-        after.update(changes)
-        if "progress" in changes:
-            after["progress"] = {**baseline["progress"], "text": changes["progress"]}
-        require(before != after, "No effective change")
-        return _record("notion_update", {"operation_key": key, "version": 1, "state": "planned",
-            "page_id": baseline["page_id"], "data_source_id": baseline["data_source_id"],
-            "baseline_ref": request["baseline_ref"], "refs": request["refs"],
-            "before": before, "after": after, "observation_ref": None})
-    return ws._mutate({"operation": "notion_plan", "request": request}, actor, key, action)
-
-
 def step(ws, request, actor, key, *, attempt):
     request = json.loads(canonical(request))
     fields(request, {"operation_key", "expected_version", "observation_ref"})
@@ -197,7 +140,7 @@ def step(ws, request, actor, key, *, attempt):
             require(previous["after"].keys() <= snapshot["values"].keys(), "Observation is incomplete")
             observed_values = snapshot["values"]
         else:
-            snapshot = _snapshot(ws, db, ref, _binding(db))
+            snapshot = _legacy_task_snapshot(ws, db, ref, _legacy_binding(db))
             observed_values = snapshot
         require(ws._source_row(db, ref["id"])["created_at"] > previous_result["created_at"],
                 "Observation must be captured after the previous operation event")
@@ -223,7 +166,7 @@ def step(ws, request, actor, key, *, attempt):
             result["patch_format"] = "maintenance expectations; host applies authorized tool requests and captures readback"
             return result
         with ws._db() as db:
-            binding = _binding(db)
+            binding = _legacy_binding(db)
         record = result["record"]
         properties = {}
         if "concern_on" in record["after"]:
