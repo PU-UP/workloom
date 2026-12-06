@@ -1,5 +1,34 @@
 # 当前验收记录
 
+## 2026-12-06：P0 Task—Note 关联与项目上下文创建
+
+主代理实现并最终验收；sol medium 子代理仅只读审查，未改仓库或操作正式数据。复用 lumos.py 和 notion.py，补充 tests/test_relations.py，同步 AGENTS、README、当前设计、业务/维护协议、TODO 和审查记录。没有新增 CLI 命令、表、依赖或 Notion 属性。
+
+### 已验证行为
+
+- Task.note_ids / Note.task_ids 可从任一端建立、解除关联；只发一个主端属性更新，不覆盖反向页面的其他关系。
+- 验证实际绑定库及双向属性配对，要求完整主端/模板/反向关系分页；缺失、截断、单向冒充或重复 ID 拒绝。
+- 关系顺序变化不触发额外写入或错误 unknown；规范排序不改原始请求，同键重试仍幂等；关系变化不自行调整项目或递增 Note 版本。
+- 只在关系变更、关联创建或 Capture 无写入采用时要求额外关系读取，普通正文整理仍轻量。
+- 计划占用涉及的两端页面，Lumos/维护共用检查；同一空间内交叉整列更新被阻止，结案释放。
+- 反向新增/解除未同步时不能 verified；独立读回可恢复，不能重复派发。repair 保留原始受影响目标；派发前证据不一致不会进入没有远端请求的 unknown。
+- Task/Note 项目内创建自动带入 project_id；全局 Task/Note/Project 无明确归属时留空，即使模板残留项目也不沿用。上下文冲突、无已读项目或把创建上下文用于编辑均拒绝。
+- 默认模板创建/填充、旧观察格式、Capture 闭环、Note 版本、证据、幂等与备份测试继续通过。
+
+### 主代理最终执行
+
+Windows / Python 3.13.11，外部统一 90 秒上限：
+
+- `python -m unittest discover -v`：**108 项通过，31.759 秒**，含 12 项关联专项测试。
+- `python examples/lumos_demo.py` 和 `python examples/notion_demo.py`：均通过。
+- 整组 **37.641 秒**，退出码 0。`git diff --check` 与本地 Markdown 链接检查通过。
+
+### 产物与限制
+
+全部为仓库内可复用能力；无一次性业务操作、无持久临时脚本/JSON。测试在 TemporaryDirectory 生成并清理合成空间及输入，Python 缓存由 Git 忽略；未读取正式空间、未改真实 Notion、未动旧恢复材料。
+
+当前 P0 代码项已完成。真实双向 schema/同步、正式 Capture 补绑和原生 Notion 快速入口仍属 P1 实际使用验收；本轮项目上下文自动归属是 Lumos 接口能力，未修改 Dashboard 按钮或过滤视图。完整读取、语义归属及用户授权由宿主/Lumos 核实；本地在途保护不能消除人工及跨空间远端竞争，不声称跨页事务。
+
 ## 2026-12-06：Capture 处理闭环
 
 实现复用 workloom/lumos.py 的绑定、观察、计划、派发、核验及回执，不增加 CLI 命令、数据库表、框架或 Notion 属性。测试集中于 tests/test_capture.py；README、AGENTS、当前设计、业务/恢复协议和 TODO 同步更新。

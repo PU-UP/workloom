@@ -61,16 +61,18 @@
 
 | 类型 | 必须映射的语义字段 | 允许的附加字段 |
 | --- | --- | --- |
-| Task | title:title、category:select、project_ids:relation、concern_on:date、completed:checkbox、priority:select | marker:rich_text、domains:multi_select、start_on:date |
+| Task | title:title、category:select、project_ids:relation、concern_on:date、completed:checkbox、priority:select | marker:rich_text、domains:multi_select、start_on:date、note_ids:relation |
 | Project | title:title、status:select、parent_ids:relation | marker:rich_text、domains:multi_select |
-| Note | title:title、note_type:select、content_version:number、project_ids:relation | marker:rich_text、domains:multi_select |
+| Note | title:title、note_type:select、content_version:number、project_ids:relation | marker:rich_text、domains:multi_select、task_ids:relation |
 | Capture | title:title、processing_status:status（待整理/待澄清/已整理） | 无；创建时间不映射 |
 
-每个字段 name 来自当前 schema，不按物理列顺序或旧缓存猜测；select/multi_select/status 带当前完整 options，relation 指向绑定 Projects。未映射的旧日期、系统时间、其他属性不写入。创建要求 marker，已有对象更新可以没有 marker；已有页面整理不依赖默认模板，可将 catalog.template 设为 null。Capture 不增加标记，不通过本接口创建；用户从现有 Notion 快速入口录入。
+每个字段 name 来自当前 schema，不按物理列顺序或旧缓存猜测；select/multi_select/status 带当前完整 options。project_ids/parent_ids 指向绑定 Projects，note_ids 指向 Notes，task_ids 指向 Tasks。未映射的旧日期、系统时间、其他属性不写入。创建要求 marker，已有对象更新可以没有 marker；已有页面整理不依赖默认模板，可将 catalog.template 设为 null。Capture 不增加标记，不通过本接口创建；用户从现有 Notion 快速入口录入。
 
 候选条目是 `{page_id,title,aliases,project_ids,summary}`；page_id 为 UUID，aliases 来自真实已知别名，summary 是范围明确的来源转述，不凭空造别名。候选的 project_ids 对 Task/Note 表示所属/关联项目，对 Project 表示上级项目（根节点为空）；必须与当前目标属性一致。根项目可用明确 page_id 或带依据的 selection 匹配。创建时 candidates 必须覆盖绑定库的对象索引，包括完成/归档对象的检查或明确处理，按需分页读完，不能把过滤后的近期视图当完整库；正文仍只读相关对象，不全库抓正文。候选排序需稳定，写前库存变动会触发重新规划。
 
 projects 为本次引用的 `{page_id,parent_ids}` 列表；每项最多一个上级，根项目用 []。修改父子关系须包含目标上级到根节点的完整祖先链，供写前重查及环检测。pages 为 `{page_id,data_source_id,complete,values,template_settled?}`，values 包含每个已映射字段和完整 body。空关系用 []、空可选值用 null、checkbox 用布尔值、版本用整数；标题不为空。开始日期和关心日期复用日期编码；不把带时间/范围的日期静默截断。
+
+主页面与模板的 complete 包括全部映射属性，尤其是关联属性的分页，不只是正文。note_ids/task_ids 按成员集合处理并规范排序，重复 ID 仍拒绝；读回顺序变化不算业务变化。旧观察可不映射这两个可选字段，旧已登记计划和采用快照保持可恢复。
 
 body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较仅兼容 Notion 的空段、软换行等有限等价表达，代码块与代码字面量不作该转换；未知渲染差异保持 unknown，由宿主核对。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
 
@@ -92,6 +94,8 @@ Lumos 必须核实“editorial/substantive”和“边界保留”的真实含�
 ## 创建与工作线规则
 
 创建计划使用 mode=create、changes 中的明确标题及业务属性、sections（模板中的真实标题→该段内容）、review、reuse_reason；禁止自行传整页 body 覆盖默认模板。未填章节及引导语保留，不重复追加一份模板。默认模板改变或待填章节不存在/不唯一时停止重新规划；不静默替换成 Agent 自建格式。编辑器中的代码示例标题不当作模板章节。
+
+项目内创建时，宿主从当前明确项目上下文自动传顶层 `project_id`，不是让用户再填属性。未显式设置关系时，Task/Note 的 project_ids、子 Project 的 parent_ids 自动成为 `[project_id]`；关联项目须在 projects 观察内，原有单项目/父子环检查不变。显式关系必须包含该上下文项目，冲突即停止；Note 明确关联多个项目仍允许。全局创建省略 project_id，若 changes 也未指定项目则使用空列表，即使默认模板残留旧项目也不沿用。显式选定的项目照常保留。project_id 仅用于 create，不能通过它移动已有对象，也不能把 query.project_id（匹配约束）当作创建上下文。
 
 Task/Note 不使用 Project policy。Note 新建内容版本为 1。Project 的工作线 policy 必须同时记录：
 
@@ -121,6 +125,44 @@ marker_search 为 `{marker,complete,page_ids}`。宿主按绑定数据源和精�
 创建阶段固定当次已核验模板；填充阶段若其他人已修改页面，停止覆盖。模板后来改变不回头重套既有页面。calls 生成日期、复选框、关联 URL 的连接器编码；正文使用 update_content 精确匹配原正文，空页使用 insert_content，不允许删除子页。
 
 遇到明确参数拒绝等终态，保存原始拒绝为 rejection_ref 并独立读回。lumos-repair 对 edit/fill 只在每个字段仍为原值或目标值时准备剩余改动，保留原 after 和版本，状态 ready；下一次 attempt 再登记派发。有人写入第三种值时停止。创建调用明确未执行且完整标记查询零条时可 reconciled 结案，绝不自动重建；需要改参数则新计划重新去重。超时、丢回复、暂时查询为空都不是明确拒绝，不能 repair 绕过。
+
+## Task—Note 关系：一端写入、两端核验
+
+继续用 lumos-plan 的 edit/create 和既有执行器，不新增关联命令。Task changes.note_ids、Note changes.task_ids 是目标完整关联列表；Lumos 先读当前成员，增加时合并保留其他成员，解除时仅移除有明确依据的关联。用户无需维护 UUID 或两份关系。仅改关系不改变项目归属或 Note 内容版本；相关笔记跨项目时不替用户重新归类。
+
+映射主端字段时必须提供实际双向 schema 的 synced_property_name。以下是 Task 端的形状示例（Note 端对称）：
+
+```json
+{
+  "note_ids": {
+    "name": "关联笔记", "type": "relation", "data_source_id": "绑定 Notes UUID",
+    "synced_property_name": "关联任务"
+  }
+}
+```
+
+在同一个规范化观察中添加可选 related，保存受影响反向页面的完整关联属性；无需抓取那些页面的全文：
+
+```json
+{
+  "related": [{
+    "page_id": "Note UUID", "data_source_id": "绑定 Notes UUID", "complete": true,
+    "property": {
+      "name": "关联任务", "type": "relation", "data_source_id": "绑定 Tasks UUID",
+      "synced_property_name": "关联笔记"
+    },
+    "ids": ["当前关联的 Task UUID"]
+  }]
+}
+```
+
+这些 UUID 是格式占位符；property 来自反向数据源实际 schema，不凭空复制期望值。schema 必须证明两端指向彼此的绑定库和属性；两列独立单向关系不支持，也不能悄悄修改 schema 补齐。complete 要求关联属性所有分页已读完，ids 为空用 []。仅在关系变化、带关系的创建或 Capture 无写入采用时读取受影响端；普通正文整理不增加这些读取。
+
+计划/写前检查旧列表与新列表的并集，包含被解除的对象；双向关系必须与主端基线一致。首次创建尚无 page ID，只核对对象范围和 schema；模板完成后的填充再核对实际双向基线。执行只写当前主页面，由 Notion 同步反向属性，不给另一端派发第二个列表覆盖。核验主端预期值，以及每个反向对象是否包含当前主页面；反向对象的其他关系保持原样，不要求排序一致或数量相同。
+
+relation_targets 在 journal 中保留最初受影响对象，部分修复也不丢弃被解除目标的核验。planned/ready/attempted/unknown 同时占用两端涉及的页面，Lumos 与维护入口共享检查，防止同一本地空间内交叉整列写入；结案后释放。人工或其他空间的远端竞争仍须写前重读，不能把本地保护当作远端事务。
+
+写后主端已变而反向尚未同步，保持 unknown，继续独立读回，不能为催促同步重发。若尚未派发、主端已经符合目标但反向证据不一致，attempt 拒绝该观察并保留原 planned/ready，补齐观察后继续，不能制造没有远端请求的 unknown。仅明确拒绝且核实无在途请求时才使用既有 lumos-repair；超时不是拒绝。
 
 ## Capture：分发完成后收尾
 
@@ -162,7 +204,7 @@ rejection_ref/completion_ref 必须二选一，均为实际终态 document 证�
 
 ## 实际启用范围
 
-当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护；Task—Note 关系写入仍待适配。历史采用快照按原格式保留，新写入严格校验当前格式。新增 Capture 代码仅做隔离验收，正式空间补绑及真实流程待实际使用时执行。
+当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护、Task—Note 双向关系及项目上下文创建。历史采用快照按原格式保留，新写入严格校验当前格式。关联/Capture 新能力仅做隔离验收；正式空间补绑、真实关系配对和 Notion 原生快速入口体验待实际使用时验证。
 
 三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。真实新建仍等待实际事项，不能将隔离模拟测试说成真实 Notion 创建已验收。
 

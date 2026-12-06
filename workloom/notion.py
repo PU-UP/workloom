@@ -73,6 +73,17 @@ def _latest(db, operation_key):
     return _decode(row)
 
 
+def _pending(db, page_id, *, exclude=None):
+    rows = db.execute("SELECT r.result FROM receipts r WHERE json_extract(r.result, '$.operation')='notion_update' "
+        "AND r.rowid=(SELECT max(s.rowid) FROM receipts s WHERE json_extract(s.result, '$.operation')='notion_update' "
+        "AND json_extract(s.result, '$.record.operation_key')=json_extract(r.result, '$.record.operation_key'))")
+    for row in rows:
+        r = _decode(row)["record"]
+        require(not (r["operation_key"] != exclude and r["state"] in ("planned", "ready", "attempted", "unknown") and
+                     page_id in [r["page_id"], *r.get("relation_targets", [])]),
+                "Resolve outstanding operation on either end of the relation", "conflict")
+
+
 def _maintenance_snapshot(ws, db, ref):
     ws._check_ref(db, ref)
     require(ref["type"] == "source", "Maintenance requires a source snapshot")
@@ -103,14 +114,7 @@ def maintenance_plan(ws, request, actor, key):
         require(request["changes"].keys() <= value["values"].keys(), "Capture every changed key, using null for absent keys")
         before = {k: value["values"][k] for k in request["changes"]}
         require(before != request["changes"], "No effective maintenance change")
-        pending = db.execute("SELECT 1 FROM receipts r WHERE json_extract(r.result, '$.operation')='notion_update' "
-            "AND json_extract(r.result, '$.record.page_id')=? "
-            "AND json_extract(r.result, '$.record.state') IN ('planned','ready','attempted','unknown') "
-            "AND r.rowid=(SELECT max(s.rowid) FROM receipts s WHERE "
-            "json_extract(s.result, '$.operation')='notion_update' AND "
-            "json_extract(s.result, '$.record.operation_key')=json_extract(r.result, '$.record.operation_key'))",
-            (value["page_id"],)).fetchone()
-        require(pending is None, "Resolve outstanding target operation first", "conflict")
+        _pending(db, value["page_id"])
         return _record("notion_update", {"operation_key": key, "version": 1, "state": "planned",
             "page_id": value["page_id"], "maintenance_kind": value["kind"], "reason": request["reason"],
             "baseline_ref": request["baseline_ref"], "refs": request["refs"], "before": before,

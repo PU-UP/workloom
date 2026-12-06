@@ -4,6 +4,8 @@
 
 Notion 的 Task/Project/Note/Capture 是当前内容权威；本地 sources/receipts 保存证据与执行过程。Capture 分发及状态收尾使用 lumos-*，维护工具不能绕过其逐段目标核验。当前对象定义见 [v2 设计](workloom-v2-design.md)，来源、备份与幂等规则见 [证据协议](protocol.md)。
 
+Task—Note 关联也使用 lumos-*；本地未结关系操作同时占用主页面和受影响的反向页面。维护计划共用这一检查，不能与关系写入交叉覆盖；这只是同一工作空间内的保护，不是远端事务或跨空间锁。
+
 ## 命令与职责
 
 全局 --workspace 在子命令前。写命令接受 --file JSON --actor A --key K：

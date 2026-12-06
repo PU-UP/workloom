@@ -10,7 +10,7 @@ import re
 import unicodedata
 
 from .domain import fields, integer, references, require, text, calendar_date, strict_json
-from .notion import notion_id, _record, _latest, _rows, _decode
+from .notion import notion_id, _record, _latest, _rows, _decode, _pending
 from .service import canonical, digest
 
 
@@ -22,9 +22,9 @@ TYPES = {
              "project_ids": "relation"},
 }
 OPTIONAL = {"marker": "rich_text", "domains": "multi_select"}
+LINKS = {"Task": ("note_ids", "Note"), "Note": ("task_ids", "Task")}
 CAPTURE = {"title": "title", "processing_status": "status"}
 CAPTURE_STATUSES = {"待整理", "待澄清", "已整理"}
-OPEN_STATES = ("planned", "ready", "attempted", "unknown")
 
 
 def bind(ws, request, actor, key):
@@ -100,6 +100,8 @@ def _values(value, catalog):
                     "Unknown multi-select option")
         elif kind == "relation":
             _ids(item)
+            if name in ("note_ids", "task_ids"):
+                value[name] = sorted(item)
         elif kind == "date":
             calendar_date(item)
         elif kind == "checkbox":
@@ -110,7 +112,7 @@ def _values(value, catalog):
 
 def _observe(ws, db, ref):
     value = _document(ws, db, ref)
-    fields(value, {"catalog", "candidates", "projects", "pages", "marker_search"})
+    fields(value, {"catalog", "candidates", "projects", "pages", "marker_search"}, {"related"})
     c = value["catalog"]
     fields(c, {"object_type", "data_source_id", "fields", "template"})
     require(isinstance(c["object_type"], str) and c["object_type"] in TYPES.keys() | {"Capture"}, "Unknown object type")
@@ -120,10 +122,13 @@ def _observe(ws, db, ref):
     is_capture = c["object_type"] == "Capture"
     required = CAPTURE if is_capture else TYPES[c["object_type"]]
     optional = {} if is_capture else OPTIONAL | ({"start_on": "date"} if c["object_type"] == "Task" else {})
+    link, peer = LINKS.get(c["object_type"], (None, None))
+    if link:
+        optional = optional | {link: "relation"}
     fields(c["fields"], required, optional)
     names = []
     for name, spec in c["fields"].items():
-        fields(spec, {"name", "type"}, {"options", "data_source_id"})
+        fields(spec, {"name", "type"}, {"options", "data_source_id", "synced_property_name"})
         text(spec["name"], "property name", 200)
         require(spec["type"] == (required | optional)[name], "Property type drift: " + name)
         names.append(spec["name"])
@@ -131,7 +136,10 @@ def _observe(ws, db, ref):
             require(isinstance(spec.get("options"), list) and all(isinstance(x, str) for x in spec["options"]),
                     "Capture current options")
         if spec["type"] == "relation":
-            require(spec.get("data_source_id") == scope["Project"], "Relation points outside Projects", "forbidden")
+            require(spec.get("data_source_id") == scope[peer if name == link else "Project"],
+                    "Relation points outside the intended bound data source", "forbidden")
+            if name == link:
+                text(spec.get("synced_property_name"), "actual reciprocal property name", 200)
     require(len(set(names)) == len(names), "Property mappings must be distinct")
     if is_capture:
         require(set(c["fields"]["processing_status"]["options"]) == CAPTURE_STATUSES,
@@ -164,11 +172,24 @@ def _observe(ws, db, ref):
         fields(page, {"page_id", "data_source_id", "complete", "values"}, {"template_settled"})
         require(type(page.get("template_settled", False)) is bool, "Invalid template completion evidence")
         require(page["data_source_id"] == c["data_source_id"], "Page is outside target data source", "forbidden")
-        require(page["complete"] is True, "Truncated/unknown blocks cannot be rewritten")
+        require(page["complete"] is True, "Read all blocks and mapped properties, including relation pagination")
         _values(page["values"], c)
         if is_capture:
             require(page["values"]["processing_status"] in CAPTURE_STATUSES, "Capture status cannot be empty")
     _ids([item["page_id"] for item in value["pages"]])
+    related = value.get("related", [])
+    require(isinstance(related, list), "Related pages must be a list")
+    for page in related:
+        fields(page, {"page_id", "data_source_id", "complete", "property", "ids"})
+        require(link in c["fields"] and page["data_source_id"] == scope[peer],
+                "Related page is outside the reciprocal data source", "forbidden")
+        require(page["complete"] is True, "Read the entire reciprocal relation, including pagination")
+        spec = c["fields"][link]
+        require(page["property"] == {"name": spec["synced_property_name"], "type": "relation",
+                "data_source_id": c["data_source_id"], "synced_property_name": spec["name"]},
+                "Read the actual reciprocal schema; independent one-way properties are not a pair", "forbidden")
+        _ids(page["ids"])
+    _ids([page["page_id"] for page in related])
     search = value["marker_search"]
     if search is not None:
         fields(search, {"marker", "complete", "page_ids"})
@@ -360,6 +381,14 @@ def _relations(value, obs, *, page_id=None):
         require(len(value["project_ids"]) <= 1, "Task has one primary Project; cross-links belong in content")
 
 
+def _links_match(targets, values, obs, page_id):
+    """Only check membership of this page; never overwrite a peer's other links."""
+    link, _ = LINKS.get(obs["catalog"]["object_type"], (None, None))
+    peers = {p["page_id"]: p for p in obs.get("related", [])}
+    return all(pid != page_id and pid in peers and (page_id is None or
+               ((page_id in peers[pid]["ids"]) == (pid in values[link]))) for pid in targets)
+
+
 def _creation_policy(ws, db, policy, obs, desired):
     kind = obs["catalog"]["object_type"]
     if kind != "Project":
@@ -385,15 +414,6 @@ def _creation_policy(ws, db, policy, obs, desired):
     fields(policy["boundary"], {"goal", "includes", "excludes", "review_at"})
     for value in policy["boundary"].values():
         text(value, "workline boundary")
-
-
-def _pending(db, page_id):
-    rows = db.execute("SELECT r.result FROM receipts r WHERE json_extract(r.result, '$.operation')='notion_update' "
-        "AND r.rowid=(SELECT max(s.rowid) FROM receipts s WHERE json_extract(s.result, '$.operation')='notion_update' "
-        "AND json_extract(s.result, '$.record.operation_key')=json_extract(r.result, '$.record.operation_key'))")
-    for row in rows:
-        r = _decode(row)["record"]
-        require(not (r["page_id"] == page_id and r["state"] in OPEN_STATES), "Resolve outstanding target operation", "conflict")
 
 
 def _capture_page(ws, db, ref):
@@ -480,7 +500,7 @@ def plan(ws, request, actor, key):
     if isinstance(request, dict) and request.get("mode") == "capture":
         return _capture_plan(ws, request, actor, key)
     fields(request, {"mode", "observation_ref", "refs", "review", "changes"},
-           {"query", "selection", "sections", "policy", "reuse_reason", "capture"})
+           {"query", "selection", "sections", "policy", "reuse_reason", "capture", "project_id"})
     require(request["mode"] in ("edit", "create"), "Unknown Lumos mode")
     fields(request["review"], {"meaning", "summary"}, {"decision_refs", "observed_meaning", "scope_preserved"})
     require(request["review"]["meaning"] in ("editorial", "substantive"), "Classify semantic change")
@@ -499,6 +519,7 @@ def plan(ws, request, actor, key):
         fields(changes, set(), c["fields"].keys() | {"body"})
         require(not {"marker", "content_version"} & changes.keys(), "Marker and content version are maintained by the workflow")
         create = request["mode"] == "create"
+        require(create or "project_id" not in request, "Creation context must not silently move an existing object")
         if create:
             require(c["template"] is not None and "marker" in c["fields"],
                     "Creation requires the current default template and a mapped rich-text marker property")
@@ -507,6 +528,16 @@ def plan(ws, request, actor, key):
             before = c["template"]["values"]
             require(before.get("marker") is None, "Default template must not supply an operation marker")
             desired = {**before, **changes}
+            _values(desired, c)
+            relation = "parent_ids" if kind == "Project" else "project_ids"
+            if "project_id" in request:
+                notion_id(request["project_id"])
+                require(relation not in changes or request["project_id"] in changes[relation],
+                        "Explicit project assignment conflicts with the creation context", "conflict")
+                if relation not in changes:
+                    desired[relation] = [request["project_id"]]
+            elif relation not in changes:
+                desired[relation] = []
             _values(desired, c)
             require(_normal(desired["title"]) and _normal(desired["title"]) != _normal(before["title"]), "Replace the template placeholder title")
             require(isinstance(request.get("sections", {}), dict), "Sections must be an object")
@@ -589,6 +620,13 @@ def plan(ws, request, actor, key):
             marker = before.get("marker")
         _values(desired, c)
         _relations(desired, obs, page_id=None if create else target)
+        link, _ = LINKS.get(kind, (None, None))
+        link_targets = sorted(set(before[link]) | set(desired[link])) if link in desired and (
+            create or before[link] != desired[link] or (origin is not None and desired == before)) else []
+        require(_links_match(link_targets, before, obs, None if create else target),
+                "Read consistent reciprocal relations for every added, retained and removed target", "conflict")
+        for pid in link_targets:
+            _pending(db, pid)
         _preserve_blocks(before["body"], desired["body"])
         _pending(db, target)
         return _record("notion_update", {"workflow": "lumos", "operation_key": key, "version": 1,
@@ -597,6 +635,7 @@ def plan(ws, request, actor, key):
             "marker": marker, "baseline_ref": request["observation_ref"], "observation_ref": None,
             "refs": request["refs"], "review": request["review"], "request": request,
             "capture": origin,
+            "relation_targets": link_targets,
             "inventory": obs["candidates"], "project_context": obs["projects"]})
     return ws._mutate({"operation": "lumos_plan", "request": request}, actor, key, action)
 
@@ -713,6 +752,16 @@ def step(ws, request, actor, key, *, attempt):
                 state = "attempted" if schema_same and all(current[k] == r["before"][k] for k in guarded) else "conflict"
             if attempt and state == "attempted":
                 _relations(r["after"], obs, page_id=target)
+        link_targets = r.get("relation_targets", [])
+        if state == "verified" and not _links_match(link_targets, r["after"], obs, target):
+            require(not attempt, "Read consistent reciprocal evidence before adopting an already applied change", "conflict")
+            state = "unknown"
+        if attempt and state == "attempted" and link_targets:
+            if not _links_match(link_targets, before, obs, None if phase == "create" else target):
+                state = "conflict"
+            else:
+                for pid in link_targets:
+                    _pending(db, pid, exclude=r["operation_key"])
         return _record("notion_update", {**r, "version": r["version"] + 1, "state": state,
             "phase": phase, "page_id": target, "before": before, "observation_ref": request["observation_ref"]})
     result = ws._mutate({"operation": "lumos_attempt" if attempt else "lumos_verify", "request": request}, actor, key, action)

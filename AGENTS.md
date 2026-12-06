@@ -65,11 +65,13 @@ Ops 的实现决定写入仓库设计/验证记录，不能冒充用户产品承
 
 ## Notion 命名、关系与版本
 
-当前数据库为 Workloom Tasks / Projects / Notes / Captures，单条对象为 Task / Project / Note / Capture。Calendar、Inbox 仅为历史别名；改名不改变绑定 ID。字段及概念定义以 [当前设计](docs/workloom-v2-design.md) 为准，按实时 schema 映射，不从历史实施记录恢复已删属性。Note 为长期知识，Capture 为临时输入。开始日期、项目状态/父子及 Capture 分发/状态接口已实现；Task—Note 关系写入仍待实现。
+当前数据库为 Workloom Tasks / Projects / Notes / Captures，单条对象为 Task / Project / Note / Capture。Calendar、Inbox 仅为历史别名；改名不改变绑定 ID。字段及概念定义以 [当前设计](docs/workloom-v2-design.md) 为准，按实时 schema 映射，不从历史实施记录恢复已删属性。Note 为长期知识，Capture 为临时输入。开始日期、项目状态/父子、Capture 分发/状态及 Task—Note 关系接口已实现。
 
 - Task 单选“分类”为技术推进/团队建设/汇报沟通/个人事务，可空；“相关方向”为感知/定位/规控/决策/仿真，可空。不再保留历史分类属性，不据分类推导人员管理。
 - Projects 同库父子关系：上级最多一个，不自关联、不成环，空即根项目；子项目由双向关系展示。默认浅层，允许按实际需要扩展，不手填层级、方向类型或服务关系。用户与 Lumos 都可按真实依据维护状态和上级；Task 可直接归属根或子项目。已有不明归属留空。
 - Task 不设创建/更新时间属性；Project 保留最近更新用于排序，不设通用日期；Note 保留系统时间和旧人工创建日期，Lumos 不自动回填旧日期。系统时间不手写，最近编辑不等于业务进展。
+- Task 的 note_ids 与 Note 的 task_ids 映射现有双向关系，只从一端写入，由 Notion 同步另一端；核验两端后再报告关联成功。完整读取主页面、模板及反向属性的所有分页，按真实 schema 确认双向配对；不把两列独立单向关系当作双向，不重复发送第二端写入。普通正文整理不额外读取关系对象。
+- 项目内新建由 Lumos/宿主在 create 请求带 project_id，自动填 Task/Note 的 project_ids 或子 Project 的 parent_ids；全局省略则无显式归属时保持空，不沿用模板残留项目。显式归属与上下文冲突时停止，不静默覆盖。关联 Task/Note 不自动改变任何项目归属，也不单独增加 Note 内容版本；既有对象不因创建上下文被移动。
 - Note 内容版本由 Lumos 维护，从 v1 基线起；实质结论/方案/适用范围变动才递增，并在正文记变化要点。排版、等义润色及标签整理不加版。用户编辑后在下一会话比较旧快照，无基线时不编造历史；属性与正文一并读回核验，不承诺后台监控。
 - 授权的 schema、view、template 及明确页面维护可使用 `notion-maintenance-plan → notion-attempt → 远端执行 → notion-verify`。明确拒绝且已独立核实的部分完成可 `notion-reconcile` 结案后另立剩余变更计划；超时/结果未知不能用它强行解锁。此命令不派发、不报告原计划成功。
 
