@@ -18,7 +18,11 @@ coverage.xml
 .uv-cache/
 
 # Private Workloom spaces, captured originals, execution evidence and exports.
-# Keep real inputs outside the repository even when these paths are ignored.
+# Local materials and outputs are explicitly allowed below; other private data stays outside the repository.
+/materials/*
+!/materials/.gitkeep
+/outputs/*
+!/outputs/.gitkeep
 .workloom/
 .runtime/
 project-materials/

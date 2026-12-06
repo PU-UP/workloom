@@ -1,6 +1,6 @@
 # Lumos：匹配、整理与默认模板创建
 
-当前日常业务的唯一入口。Workspace 和 CLI 校验业务结构、生成连接器调用参数、保存执行回执；Lumos 作为 external agent 负责理解用户、读实际内容、语义判断和调用 Notion。没有内置模型或后台同步。所有样例及自动测试使用虚构记录。旧本地业务写入及 notion-bind/notion-plan 已移除。
+当前 Notion 日常业务的唯一入口。Workspace 和 CLI 校验业务结构、生成连接器调用参数、保存执行回执；Lumos 作为 external agent 负责理解用户、读实际内容、语义判断和调用 Notion。当前是 agent-ready repo，Lumos 与 Ops 均由用户在 Codex 对话中触发，没有内置模型或后台同步。所有样例及自动测试使用虚构记录。旧本地业务写入及 notion-bind/notion-plan 已移除。本地文件索引另按 [本地文件规则](local-files.md) 维护，不为文件自动创建 Notion 对象。
 
 ## 分工与命令
 
@@ -18,6 +18,8 @@
 全局 `--workspace` 在子命令前。复用不可变 receipts 和独立连接回执核验，没有新表。仅当前 attempt 返回 dispatch=true 才依序执行 calls；恢复读取和同键重放不会返回可再次执行的 calls。每个新阶段事件用新 key，原请求重试保留原 key/actor/内容。
 
 ## 对话处理顺序
+
+Note 或 Capture 目标允许用 changes={} 采用已有内容，仍需用新观察核对完整映射值及正文。计划后发生变化不能直接记为已采用，应重新比较；Note 的人工实质变化仍按原规则判定内容版本。
 
 1. 用 status 核对空间、notion-operations 分页恢复未结操作；按 sources/source 查相关 agent_note 接续，再读当前 Notion。捕获实际用户原文并单独保存 Agent 整理稿。确定用户在说新事项、旧进展、时间调整还是新结论，不能把想法变成承诺。
 2. 读当前 schema、相关页面和必要候选；Note/Capture 先用 lumos-context 找采用快照或分发记录。范围限明确绑定的数据源，读取足够的相关正文，禁止扫描整个工作区。

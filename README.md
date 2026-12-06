@@ -2,6 +2,8 @@
 
 Workloom 是以 Notion 为工作台、以本地证据与执行记录支持接续的持久环境。Lumos 是整理真实工作的 external agent；Ops 是仓库维护角色。ChatGPT、Codex CLI 等是执行载体，不改变对象的身份和权威来源。
 
+当前是 **agent-ready repo**，没有内置 Agent；所有 Lumos / Ops 工作均由用户在 Codex 对话框中触发，没有后台监听或自动整理。
+
 ## 当前模型
 
 | Notion 数据库 | 单条对象 | 职责 |
@@ -33,7 +35,7 @@ python examples/notion_demo.py
 
 ## 使用与恢复
 
-正式空间选择顺序为显式 --workspace、WORKLOOM_HOME、~/.workloom/default。真实内容、操作参数、快照、凭据和回执导出必须放源码外；用户明确要求创建空间才执行 init，不因读取失败自动初始化。
+正式空间选择顺序为显式 --workspace、WORKLOOM_HOME、~/.workloom/default。正式空间、Notion 观察、操作参数、证据快照、凭据和回执导出必须放源码外；本地原材料与成果按下述明确例外存放。用户明确要求创建空间才执行 init，不因读取失败自动初始化。
 
 日常写入按 [Lumos 工作流](docs/lumos-workflow.md)，结构维护按 [Notion 执行协议](docs/notion-protocol.md)。恢复时读取 notion-operations 并按需分页，核对目标 Notion 当前内容；Note 用 lumos-context 读取历史采用快照，旧快照不能冒充当前状态。只有本次 dispatch=true 才可远端执行，写后独立读回才报告完成。
 
@@ -43,9 +45,11 @@ python examples/notion_demo.py
 
 ## 开发与资料边界
 
+仓库根目录预留 `materials/`（外部输入）和 `outputs/`（Lumos 成果）。除 `.gitkeep` 占位外，内容及各自的 `INDEX.md` 均由 Git 忽略。用户说“整理 materials 文件夹”时，Lumos 按文件名和文件元数据维护索引，仅对歧义做少量预览；原件只读，目录重组须用户确认。需要额外资料时先查索引，再按任务阅读候选。outputs 由 Lumos 管理，使用或修改前检查用户可能做过的改动。规则与索引模板见 [本地文件规则](docs/local-files.md)。新检出的目录只有占位，首次整理 materials / 制作成果时由对话中的 Agent 创建对应索引；没有自动初始化脚本。
+
 可复用逻辑在仓库内，优先 Workspace 公共方法和既有 CLI；一次性操作不做新框架。临时产物集中一个任务目录并记录用途、保留要求和正式位置，不能在 Temp 形成第二套实现，也不能为统一路径把业务资料放进 Git。未经确认不清理仍用于恢复/核验的文件。
 
-.gitignore 排除真实空间、资料、凭据与缓存，但不会替代提交前检查。保留用户现有修改；不访问旧 Lumos 仓库。历史资料采用范围见 [material-adoption](docs/material-adoption.md)。
+.gitignore 排除真实空间、资料、凭据与缓存，但不会替代提交前检查。保留用户现有修改；旧 Lumos 仓库仅按用户明确授权的范围访问。历史资料采用范围与后续本地保管授权的区别见 [material-adoption](docs/material-adoption.md)。
 
 备份使用 workloom backup --to，恢复使用 restore --from，均拒绝覆盖现有目标；用法与限制见证据协议。单用户工具，没有内置鉴权、加密或网络文件系统协作；引用校验不证明自然语言结论真实，写前读取不等于远端原子锁。
 

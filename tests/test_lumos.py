@@ -376,6 +376,44 @@ class LumosTests(unittest.TestCase):
         req["changes"] = {}
         self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="regression"), "conflict")
 
+    def test_noop_note_adoption_checks_concurrent_content_and_metadata(self):
+        for field, value in (("body", "人工新增结论"), ("title", "人工改名"),
+                             ("note_type", "资料"), ("content_version", 2), ("project_ids", [])):
+            with self.subTest(field=field):
+                obs = self.observation("Note")
+                req = self.request(obs)
+                req["changes"] = {}
+                self.ws.lumos_plan(req, actor=self.actor, key=field)
+                obs["pages"][0]["values"][field] = value
+                result = self.advance(obs, field)
+                self.assertEqual(result["record"]["state"], "conflict")
+                self.assertFalse(result["remote_verified"])
+                self.assertFalse(result["dispatch"])
+                self.assertIsNone(self.ws.lumos_context(obs["pages"][0]["page_id"])["adopted"])
+
+    def test_noop_note_adoption_preserves_baseline_for_version_review(self):
+        obs = self.observation("Note")
+        req = self.request(obs)
+        req["changes"] = {}
+        self.ws.lumos_plan(req, actor=self.actor, key="baseline")
+        result = self.advance(obs, "baseline")
+        self.assertTrue(result["remote_verified"])
+        self.assertFalse(result["dispatch"])
+        pid = obs["pages"][0]["page_id"]
+        adopted = self.ws.lumos_context(pid)["adopted"]
+        req = self.request(obs)
+        req["changes"] = {}
+        self.ws.lumos_plan(req, actor=self.actor, key="stale-adoption")
+        obs["pages"][0]["values"]["body"] = "用户新增实质结论，需要复核版本。"
+        self.assertEqual(self.advance(obs, "stale-adoption")["record"]["state"], "conflict")
+        self.assertEqual(self.ws.lumos_context(pid)["adopted"], adopted)
+        req = self.request(obs)
+        req["changes"] = {}
+        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="replan"))
+        req["review"]["observed_meaning"] = "substantive"
+        result = self.ws.lumos_plan(req, actor=self.actor, key="replan")
+        self.assertEqual(result["record"]["after"]["content_version"], 2)
+
     def test_template_heading_changes_are_used_and_missing_sections_stop(self):
         obs, req = self.create_request("Task")
         obs["catalog"]["template"]["values"]["body"] = "引导说明\n\n## 工作摘要\n\n## 新增检查\n保留此项\n"

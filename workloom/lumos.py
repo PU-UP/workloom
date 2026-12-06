@@ -746,7 +746,7 @@ def step(ws, request, actor, key, *, attempt):
             changed = {k for k in r["after"] if r["after"][k] != r["before"][k]}
             # Fill checks all mapped fields to preserve edits made while the template was applying.
             context_fields = {"title", "body", "content_version", "project_ids", "parent_ids", "status"}
-            adoption = r.get("capture") is not None and not changed
+            adoption = not changed
             guarded = set(r["before"]) if phase == "fill" or adoption else changed | (context_fields & r["before"].keys())
             current = page["values"]
             marker_ok = phase != "fill" or current.get("marker") == r["marker"]
