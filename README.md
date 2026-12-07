@@ -4,7 +4,7 @@ Workloom 是以 Notion 为工作台、以本地证据与执行记录支持接续
 
 当前是 **agent-ready repo**，没有内置 Agent；所有 Lumos / Ops 工作均由用户在 Codex 对话框中触发，没有后台监听或自动整理。
 
-lark-cli 已作为宿主外部工具纳入：可在用户任务范围内处理飞书文档、云盘和多维表格。它不属于 Python 运行时依赖，也没有自动同步或内置飞书适配器；Notion 四类业务对象的权威不变。使用边界见 [Agent 规则](AGENTS.md#lark-cli-外部工具)，已验证能力与审核阻塞见 [验收记录](docs/verification.md)。工具可用不等于周报方案被采用，具体分工仍列入 TODO 讨论。
+lark-cli 已作为宿主外部工具纳入：可在用户任务范围内处理飞书文档、云盘和多维表格。它不属于 Python 运行时依赖，也没有自动同步或内置飞书适配器；Notion 四类业务对象的权威不变。使用边界见 [Agent 规则](AGENTS.md#lark-cli-外部工具)，已验证能力与验证范围见 [验收记录](docs/verification.md)。工具可用不等于周报方案被采用，具体分工仍列入 TODO 讨论。
 
 ## 当前模型
 
