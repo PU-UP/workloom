@@ -12,6 +12,7 @@ from .service import MAX_SOURCE_BYTES, Workspace
 
 NOTION_WRITES = ("notion-maintenance-plan", "notion-attempt", "notion-verify", "notion-reconcile",
                 "lumos-bind", "lumos-plan", "lumos-attempt", "lumos-verify", "lumos-repair")
+LOCAL_WRITES = ("feedback-report", "feedback-update")
 
 
 class Parser(argparse.ArgumentParser):
@@ -30,7 +31,7 @@ def parser():
     session.add_argument("--runtime", default="codex")
     commands.add_parser("lumos-match").add_argument("--file", required=True)
     commands.add_parser("lumos-context").add_argument("page_id")
-    for name in NOTION_WRITES:
+    for name in NOTION_WRITES + LOCAL_WRITES:
         command = commands.add_parser(name)
         command.add_argument("--file", required=True)
         command.add_argument("--actor", required=True)
@@ -40,6 +41,12 @@ def parser():
     operations = commands.add_parser("notion-operations")
     operations.add_argument("--limit", type=int, default=20)
     operations.add_argument("--offset", type=int, default=0)
+    commands.add_parser("feedback").add_argument("--key", required=True)
+    feedbacks = commands.add_parser("feedbacks")
+    feedbacks.add_argument("--limit", type=int, default=20)
+    feedbacks.add_argument("--offset", type=int, default=0)
+    from .feedback import STATES
+    feedbacks.add_argument("--state", choices=STATES)
     for name in ("init", "status"):
         commands.add_parser(name)
     for name in ("index", "sources", "history"):
@@ -90,13 +97,17 @@ def execute(args):
         return workspace.lumos_match(strict_json(read_file(args.file)))
     if command == "lumos-context":
         return workspace.lumos_context(args.page_id)
-    if command in NOTION_WRITES:
+    if command in NOTION_WRITES + LOCAL_WRITES:
         return getattr(workspace, command.replace("-", "_"))(
             strict_json(read_file(args.file)), actor=args.actor, key=args.key)
     if command == "notion-operation":
         return workspace.notion_operation(args.key)
     if command == "notion-operations":
         return workspace.notion_operations(args.limit, args.offset)
+    if command == "feedback":
+        return workspace.feedback(args.key)
+    if command == "feedbacks":
+        return workspace.feedbacks(args.limit, args.offset, args.state)
     if command == "init":
         return workspace.initialize()
     if command == "status":

@@ -209,6 +209,22 @@ class Workspace:
         from .lumos import repair
         return repair(self, request, actor, key)
 
+    def feedback_report(self, request, *, actor, key):
+        from .feedback import write
+        return write(self, request, actor, key)
+
+    def feedback_update(self, request, *, actor, key):
+        from .feedback import write
+        return write(self, request, actor, key, update=True)
+
+    def feedback(self, key):
+        from .feedback import get
+        return get(self, key)
+
+    def feedbacks(self, limit=20, offset=0, state=None):
+        from .feedback import listing
+        return listing(self, limit, offset, state)
+
     def index(self, limit=20, offset=0):
         self._page(limit, offset)
         with self._db() as db:
@@ -366,9 +382,9 @@ class Workspace:
             result = json.loads(row["result"])
             require(result["request_hash"] == row["request_hash"] and result["receipt_id"] == row["id"]
                     and result["key"] == key, "Receipt metadata mismatch", "integrity")
-            if result["operation"] in ("notion_bind", "notion_update", "lumos_bind"):
+            if result["operation"] in ("notion_bind", "notion_update", "lumos_bind", "feedback"):
                 require(digest(canonical(result["record"])) == result["sha256"],
-                        "Notion journal hash mismatch", "integrity")
+                        "Journal hash mismatch", "integrity")
                 return {**result, "verified": True, "dispatch": False}
             if result["operation"] == "ingest":
                 resource = self._source_row(db, result["source_id"])

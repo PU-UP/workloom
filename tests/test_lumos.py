@@ -210,6 +210,18 @@ class LumosTests(unittest.TestCase):
                 "reuse_review": {}, "boundary": {"goal": "稳定共用能力", "includes": "接口和验证框架", "excludes": "单个产品临时交付", "review_at": "首个使用方接入后复盘"}}
         return obs, req
 
+    def test_project_creation_requires_explicit_status_review(self):
+        obs, req = self.create_request("Project")
+        obs["catalog"]["template"]["values"]["status"] = "已结束"
+        req["observation_ref"] = self.capture(obs)
+        del req["changes"]["status"]
+        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="missing-status"))
+        req["changes"]["status"] = None
+        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="unexplained-null"))
+        req["review"]["status_reason"] = "只有历史资料，尚不能判断当前状态；向用户说明待明确。"
+        result = self.ws.lumos_plan(req, actor=self.actor, key="unknown-status")
+        self.assertIsNone(result["record"]["after"]["status"])
+
     def test_three_types_create_default_template_fill_and_restart(self):
         for kind in TYPES:
             with self.subTest(kind=kind):
@@ -479,6 +491,53 @@ class LumosTests(unittest.TestCase):
         obs["pages"][0]["values"]["body"] = "来源：<code>docs/backlog.md</code>；保留 <code>a  b</code>。"
         result = self.advance(obs, attempt=False)
         self.assertTrue(result["remote_verified"])
+        self.assertFalse(result["dispatch"])
+
+    def test_heading_and_page_mention_readback_recovers_without_dispatch(self):
+        obs = self.observation()
+        url = "https://app.notion.com/p/" + uuid4().hex
+        body = f'## 当前进展\n参见 <mention url="{url}">简称</mention>。\n\n仍待验证。'
+        self.ws.lumos_plan(self.request(obs, {"body": body}), actor=self.actor, key="plan")
+        apply_calls(obs, self.advance(obs)["calls"])
+        observed = body.replace("进展\n", "进展\n\n").replace("简称", "完整任务名称")
+        obs["pages"][0]["values"]["body"] = observed.replace(url, "https://app.notion.com/p/" + uuid4().hex)
+        self.assertEqual(self.advance(obs, attempt=False)["record"]["state"], "unknown")
+        obs["pages"][0]["values"]["body"] = observed
+        result = self.advance(obs, attempt=False)
+        self.assertTrue(result["remote_verified"])
+        self.assertFalse(result["dispatch"])
+
+    def test_render_equivalence_keeps_paragraphs_code_and_nonpage_links(self):
+        from workloom.lumos import _equal
+        tag = '<mention url="https://app.notion.com/p/' + uuid4().hex + '">'
+        for left, right in (
+            ("第一段\n\n第二段", "第一段\n第二段"),
+            ("```\n## 标题\n文字\n```", "```\n## 标题\n\n文字\n```"),
+            ("    ## 标题\n    文字", "    ## 标题\n\n    文字"),
+            (f'`{tag}A</mention>`', f'`{tag}B</mention>`'),
+            (f'\\{tag}A</mention>', f'\\{tag}B</mention>'),
+            (f'{tag}<b>A</b></mention>', f'{tag}<b>B</b></mention>'),
+            ('<mention url="https://example.com/p/abc">A</mention>', '<mention url="https://example.com/p/abc">B</mention>'),
+            ('<mention url="user://abc">A</mention>', '<mention url="user://abc">B</mention>'),
+        ):
+            with self.subTest(left=left):
+                self.assertFalse(_equal("body", left, right))
+
+    def test_nested_mentions_remain_unknown_when_inner_label_changes(self):
+        from workloom.lumos import _equal
+        tag = '<mention url="https://app.notion.com/p/' + uuid4().hex + '">'
+        for outer in (tag, '<mention url="user://example">'):
+            for separator in ('', '\n'):
+                body = outer + separator + tag + 'original</mention></mention>'
+                changed = body.replace('original', 'changed')
+                self.assertFalse(_equal("body", body, changed))
+        obs = self.observation()
+        self.ws.lumos_plan(self.request(obs, {"body": body}), actor=self.actor, key="nested")
+        apply_calls(obs, self.advance(obs, "nested")["calls"])
+        obs["pages"][0]["values"]["body"] = changed
+        result = self.advance(obs, "nested", attempt=False)
+        self.assertEqual(result["record"]["state"], "unknown")
+        self.assertFalse(result["remote_verified"])
         self.assertFalse(result["dispatch"])
 
     def test_inline_code_normalization_preserves_literal_boundaries(self):

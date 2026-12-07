@@ -76,9 +76,11 @@ projects 为本次引用的 `{page_id,parent_ids}` 列表；每项最多一个�
 
 主页面与模板的 complete 包括全部映射属性，尤其是关联属性的分页，不只是正文。note_ids/task_ids 按成员集合处理并规范排序，重复 ID 仍拒绝；读回顺序变化不算业务变化。旧观察可不映射这两个可选字段，旧已登记计划和采用快照保持可恢复。
 
-body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较仅兼容 Notion 的空段、软换行，以及简单单反引号行内代码与 `<code>` 的等价表示；代码内容及其空格严格保留，代码块、转义/多重定界符和实体不作宽泛转换。未知渲染差异保持 unknown，由宿主核对；修复比较规则后用新观察继续 verify，不重发已成功写入。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
+body 保留 fetch 中用于精确编辑的 Markdown，不能在写前用有损摘要代替。读回比较兼容 Notion 的空段、软换行、ATX 标题后的展示空行，以及简单单反引号行内代码与 `<code>` 的等价表示。同一 `https://app.notion.com/p/<32位小写十六进制ID>` 页面 mention 的纯文本显示名称允许由 Notion 自动展开；目标 URL 仍严格比较，其他属性、嵌套标签及其他 URL 不放宽。代码内容及其空格严格保留，代码块、转义/多重定界符和实体不作宽泛转换，普通段落分隔仍有意义。未知渲染差异保持 unknown，由宿主核对；修复比较规则后用新观察继续 verify，不重发已成功写入。未知块或截断页面不允许通过完整正文整理路径。子页、数据库、同步块和附件引用不得借重写移除。
 
 ## 内容整理和版本
+
+Project 的可读正文、属性关系收尾和长期改写按 [Project 正文规则](project-content.md)。英文证据类别留在证据说明中，页面用自然中文表达依据、推断与建议；当前摘要持续重写，进展记录只记关键业务变化。遇到执行或规则问题按 [反馈入口](feedback.md) 留下可接续记录，不用反馈状态代替远端核验。
 
 编辑计划包括 mode=edit、observation_ref、refs、query、changes、review；语义选择另带 selection。review 含 meaning（editorial/substantive）和 summary，必要时 decision_refs。Project 整理必须明确 scope_preserved=true；状态和上级可由用户或 Lumos 按真实依据维护。上级最多一个、不自关联、不成环；已有项目拆分/合并及改变业务边界仍需具体方案，不能借关系更新偷偷改变承诺。
 
@@ -96,6 +98,8 @@ Lumos 必须核实“editorial/substantive”和“边界保留”的真实含�
 ## 创建与工作线规则
 
 创建计划使用 mode=create、changes 中的明确标题及业务属性、sections（模板中的真实标题→该段内容）、review、reuse_reason；禁止自行传整页 body 覆盖默认模板。未填章节及引导语保留，不重复追加一份模板。默认模板改变或待填章节不存在/不唯一时停止重新规划；不静默替换成 Agent 自建格式。编辑器中的代码示例标题不当作模板章节。
+
+Project 创建必须显式给出 changes.status，不继承模板状态；取当前 schema 中有事实依据的选项。不能判断时允许 null，但 review.status_reason 必须说明原因，并在正文/回报保留待明确事项。此检查只适用于新计划，旧已登记计划仍可按原目标恢复核验。根项目 parent_ids=[] 正常；关联 Task/Note 需各自独立编辑归属并核对反向关系，不能把正文提及当作创建已完成的全部关系。
 
 项目内创建时，宿主从当前明确项目上下文自动传顶层 `project_id`，不是让用户再填属性。未显式设置关系时，Task/Note 的 project_ids、子 Project 的 parent_ids 自动成为 `[project_id]`；关联项目须在 projects 观察内，原有单项目/父子环检查不变。显式关系必须包含该上下文项目，冲突即停止；Note 明确关联多个项目仍允许。全局创建省略 project_id，若 changes 也未指定项目则使用空列表，即使默认模板残留旧项目也不沿用。显式选定的项目照常保留。project_id 仅用于 create，不能通过它移动已有对象，也不能把 query.project_id（匹配约束）当作创建上下文。
 
@@ -208,9 +212,9 @@ rejection_ref/completion_ref 必须二选一，均为实际终态 document 证�
 
 ## 实际启用范围
 
-当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护、Task—Note 双向关系及项目上下文创建。历史采用快照按原格式保留，新写入严格校验当前格式。2026-12-06 已补绑正式 Capture，并以用户授权的真实输入完成分发到既有 Task、独立核验、状态收尾和视图切换。Task—Note 配对、全局按钮配置及项目关系入口已检查；真实关系写入、三类新建与原生入口创建后的归属仍待真实事项，详见 verification.md。
+当前名称、字段和四库职责见 workloom-v2-design.md。lumos-bind 支持三库加可选 Capture；旧空间未补绑时不能处理 Capture。业务接口已支持 Capture 分发/状态、Task 开始日期、Project 状态和父子维护、Task—Note 双向关系及项目上下文创建。历史采用快照按原格式保留，新写入严格校验当前格式。2026-12-06 已补绑正式 Capture，并以用户授权的真实输入完成分发到既有 Task、独立核验、状态收尾和视图切换。2026-12-07 已恢复三个既有 Project 创建操作并重写正文，完成四项 Task 项目归属及宿主双端核对。Task—Note 配对、全局按钮配置及项目关系入口已检查；其真实关系写入和原生入口创建后的归属仍待真实事项，详见 verification.md。
 
-三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏，默认模板与既有记录保持空值。具体实测及恢复见 notion-lumos-rollout.md。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。Task/Project/Note 真实新建仍等待实际事项；本轮 Capture 的一次代录不能代替三类业务创建验收。
+三库已具备普通文本属性 **Lumos 写入标记**，现有视图和页面布局默认隐藏；模板及未经 Lumos 创建的旧记录可为空，Lumos 创建的三个 Project 保留稳定标记。没有该字段时本地创建计划仍拒绝；已有对象整理不依赖它。Task/Note 真实新建及新 Project 的显式状态规则仍待实际事项；旧 Project 创建恢复与 Capture 代录不替代这些场景的验收。
 
 当前连接器把普通文本 schema 返回为 `text`，宿主规范化为业务格式 `rich_text`；Note 的内容版本语义键为 content_version，物理属性为“版本”。始终从当前 schema 建立映射，不靠旧示例改写用户属性。完整保存 attempt 的机器输出；输出截断或解析失败时不能擅自重发，先检查 journal、实际派发情况及远端状态。
 

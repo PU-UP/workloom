@@ -17,9 +17,11 @@ lark-cli 已作为宿主外部工具纳入：可在用户任务范围内处理�
 
 Calendar、Inbox 是旧名称，不是额外数据库。Notion 保存当前业务内容；SQLite 保存证据、采用快照、计划和回执。当前字段与职责只在 [v2 设计](docs/workloom-v2-design.md) 定义，Agent 操作规则见 [AGENTS.md](AGENTS.md)。
 
-已实现三库及可选 Capture 绑定、候选匹配、正文整理、Task 开始日期、Project 状态/父子维护、Note 版本以及三类默认模板创建/填充/核验。Capture 分发复用这些能力，逐段核验目标后更新整理状态；去向链接与未决问题保存在执行记录，原文和三项属性保持不变。Task—Note 关系支持一端写入、两端核验；项目内新建自动带入项目，全局录入允许留空，不增加手填属性。正式 Capture 绑定及真实 Capture → 既有 Task → 整理状态闭环已验收；关系配对和快速入口配置已检查，真实关联写入与三类新建仍待实际事项验证，见 [验收记录](docs/verification.md)。没有后台监听或自动删除。
+已实现三库及可选 Capture 绑定、候选匹配、正文整理、Task 开始日期、Project 状态/父子维护、Note 版本以及三类默认模板创建/填充/核验。Capture 分发复用这些能力，逐段核验目标后更新整理状态；去向链接与未决问题保存在执行记录，原文和三项属性保持不变。Task—Note 关系支持一端写入、两端核验；项目内新建自动带入项目，全局录入允许留空，不增加手填属性。正式 Capture 闭环、三个既有 Project 创建核验恢复及正文重写、四项 Task 项目归属已验收；其余真实创建与关系场景见 [验收记录](docs/verification.md)。没有后台监听或自动删除。
 
 [当前 TODO LIST](docs/notion-first-backlog.md) 是唯一开发待办入口，区分已完成配置、待实现能力和暂缓体验工作。当前重点是减少维护步骤与仓库复杂度。
+
+Project 的状态评估、关系收尾与长期正文维护见 [正文规则](docs/project-content.md)。Lumos 遇到执行/规则/体验问题，可用 [feedback-report / feedbacks / feedback / feedback-update](docs/feedback.md) 留下本地证据与处理历史供 Ops 接续；反馈不派发业务写入，也不意味着后台 Ops 已收到。仓库 TODO 保存脱敏开发事项，实际反馈和原始证据留在明确的源码外工作空间。
 
 ## 运行与验证
 

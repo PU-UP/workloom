@@ -281,6 +281,7 @@ def _log(body):
 def _body_key(body):
     """Compare the connector's paragraph/soft-break rendering, preserving code."""
     lines, fenced, blank = [], None, False
+    plain_mentions = not re.search(r'<mention\b[^>]*>[^<]*<(?!/mention>)', body)
     for line in body.replace("\r\n", "\n").split("\n"):
         fence = re.match(r"^\s*(`{3,}|~{3,})", line)
         # Notion fetch renders simple inline code as <code>; keep literals exact.
@@ -298,8 +299,17 @@ def _body_key(body):
         elif fenced or line.startswith(("    ", "\t")) or "`" in line or "<code>" in line:
             lines.append(line)
         else:
+            # Notion resolves plain page-mention labels from the target title.
+            # shortcut: other URLs, attributes and nested labels remain strict.
+            if plain_mentions:
+                line = re.sub(
+                    r'(?<!\\)(<mention url="https://app\.notion\.com/p/[0-9a-f]{32}">)[^<>\n]*</mention>',
+                    r'\1</mention>', line)
             for part in line.replace("<br />", "\n").split("\n"):
                 if part.strip() in ("", "<p />", "<empty-block/>"):
+                    # A blank after an ATX heading does not introduce a paragraph.
+                    if lines and re.match(r"^#{1,6} ", lines[-1]):
+                        continue
                     if lines and not blank:
                         lines.append("")
                     blank = True
@@ -507,7 +517,7 @@ def plan(ws, request, actor, key):
     fields(request, {"mode", "observation_ref", "refs", "review", "changes"},
            {"query", "selection", "sections", "policy", "reuse_reason", "capture", "project_id"})
     require(request["mode"] in ("edit", "create"), "Unknown Lumos mode")
-    fields(request["review"], {"meaning", "summary"}, {"decision_refs", "observed_meaning", "scope_preserved"})
+    fields(request["review"], {"meaning", "summary"}, {"decision_refs", "observed_meaning", "scope_preserved", "status_reason"})
     require(request["review"]["meaning"] in ("editorial", "substantive"), "Classify semantic change")
     text(request["review"]["summary"], "change summary", 2000)
 
@@ -526,6 +536,10 @@ def plan(ws, request, actor, key):
         create = request["mode"] == "create"
         require(create or "project_id" not in request, "Creation context must not silently move an existing object")
         if create:
+            if kind == "Project":
+                require("status" in changes, "Choose Project status explicitly; do not inherit a template status")
+                if changes["status"] is None:
+                    text(request["review"].get("status_reason"), "why Project status is not yet known", 2000)
             require(c["template"] is not None and "marker" in c["fields"],
                     "Creation requires the current default template and a mapped rich-text marker property")
             require(obs["candidates"]["complete"] is True, "Finish the bound data source inventory before creating")
