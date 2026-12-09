@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4, UUID
 
 from workloom.domain import WorkloomError
@@ -77,6 +78,29 @@ def apply_calls(obs, calls):
                 [str(UUID(x.rsplit("/", 1)[1])) for x in value] if spec["type"] == "relation" else value)
 
 
+def review_task(obs, req):
+    if obs["catalog"]["object_type"] != "Task":
+        return
+    create = req["mode"] == "create"
+    before = obs["catalog"]["template"]["values"] if create else obs["pages"][0]["values"]
+    after = {**before, **req["changes"]}
+    if create and "project_ids" not in req["changes"]:
+        after["project_ids"] = [req["project_id"]] if "project_id" in req else []
+    task = {"next_step": "按既有目标继续复核遮挡场景。", "related": {}}
+    for name in before.keys() - {"body", "marker"}:
+        changed = after[name] != before[name]
+        if name == "note_ids":
+            changed = set(after[name]) != set(before[name])
+        task[name] = {"action": "update" if changed else "keep",
+                      "reason": "按虚构用户要求调整。" if changed else "当前值仍适合本次虚构任务。",
+                      "refs": [*req["refs"], req["observation_ref"]]}
+    for kind, relation in (("Project", "project_ids"), ("Note", "note_ids")):
+        ids = set(after.get(relation, [])) | (set() if create else set(before.get(relation, [])))
+        task["related"][kind] = [{"page_id": pid, "action": "keep",
+            "reason": "本次虚构变更未改变关联对象的结论或目标。", "refs": [req["observation_ref"]]} for pid in sorted(ids)]
+    req["review"]["task"] = task
+
+
 class LumosTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -116,6 +140,7 @@ class LumosTests(unittest.TestCase):
             req.update(reuse_reason="当前绑定库无相同目标记录", sections={}, policy=None)
         else:
             req["query"] = {"text": "定位回归验证", "project_id": self.project}
+        review_task(obs, req)
         return req
 
     def advance(self, obs, operation="plan", attempt=True, event=None):
@@ -161,6 +186,163 @@ class LumosTests(unittest.TestCase):
         apply_calls(obs, result["calls"])
         self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
         self.assertTrue(Workspace(self.ws.path).notion_operation("plan")["remote_verified"])
+
+    def test_task_edit_rejects_missing_field_review(self):
+        obs = self.observation()
+        req = self.request(obs)
+        req["review"].pop("task", None)
+        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="missing-review"))
+
+    def test_plain_bullet_spacing_readback_and_content_boundaries(self):
+        from workloom.lumos import _body_key
+        loose = "## 当前情况\n\n- 阶段已完成。\n\n- 进入观察。\n"
+        tight = "## 当前情况\n\n- 阶段已完成。\n- 进入观察。\n"
+        self.assertEqual(_body_key(loose), _body_key(tight))
+        for a, b in [("段落一\n\n段落二", "段落一\n段落二"),
+                     ("- 事项\n\n后续段落", "- 事项\n后续段落"),
+                     ("- 事项\n\n  - 子项", "- 事项\n  - 子项"),
+                     ("- 事项\n\n* 另一个列表", "- 事项\n* 另一个列表"),
+                     ("```text\n" + loose + "```", "```text\n" + tight + "```"),
+                     ("<callout>\n" + loose + "</callout>", "<callout>\n" + tight + "</callout>"),
+                     ("<callout>\n`</callout>`\n" + loose + "</callout>",
+                      "<callout>\n`</callout>`\n" + tight + "</callout>"),
+                     ("<callout>\n</span>\n" + loose + "</callout>",
+                      "<callout>\n</span>\n" + tight + "</callout>"),
+                     (loose, tight.replace("阶段已完成", "阶段未完成"))]:
+            self.assertNotEqual(_body_key(a), _body_key(b))
+        obs = self.observation()
+        self.ws.lumos_plan(self.request(obs, {"body": loose}), actor=self.actor, key="plan")
+        apply_calls(obs, self.advance(obs)["calls"])
+        obs["pages"][0]["values"]["body"] = tight
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
+
+    def test_task_review_requires_all_mapped_properties_and_related_assessment(self):
+        obs = self.observation()
+        req = self.request(obs)
+        for field in ("category", "priority", "completed", "related"):
+            broken = deepcopy(req)
+            broken["review"]["task"].pop(field, None)
+            self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="missing-" + field))
+
+    def test_task_optional_properties_and_completion_cannot_skip_review(self):
+        obs = self.observation()
+        for name, spec, value in (("start_on", {"name": "开始日期", "type": "date"}, None),
+                ("domains", {"name": "相关方向", "type": "multi_select", "options": ["定位"]}, [])):
+            obs["catalog"]["fields"][name] = spec
+            obs["catalog"]["template"]["values"][name] = value
+            obs["pages"][0]["values"][name] = value
+        req = self.request(obs, {"start_on": "2026-12-09", "domains": ["定位"], "completed": True})
+        for name in ("start_on", "domains", "completed"):
+            broken = deepcopy(req)
+            del broken["review"]["task"][name]
+            self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key=name))
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        apply_calls(obs, self.advance(obs)["calls"])
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
+
+    def test_task_create_requires_review_and_does_not_dispatch_related_updates(self):
+        obs, req = self.create_request("Task")
+        missing = deepcopy(req)
+        del missing["review"]["task"]
+        self.fails(lambda: self.ws.lumos_plan(missing, actor=self.actor, key="missing"))
+        req["review"]["task"]["related"]["Project"][0]["action"] = "update"
+        result = self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        obs["marker_search"] = {"marker": result["record"]["marker"], "complete": True, "page_ids": []}
+        sent = self.advance(obs)
+        self.assertEqual(len(sent["calls"]), 1)
+        self.assertEqual(sent["calls"][0]["tool"], "notion_notion_create_pages")
+
+    def test_task_review_must_match_changes_and_have_evidence(self):
+        obs = self.observation()
+        req = self.request(obs, {"title": "定位回归验证：复核遮挡场景"})
+        for field in ("title", "concern_on", "project_ids"):
+            broken = deepcopy(req)
+            del broken["review"]["task"][field]
+            self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="missing-" + field))
+        for action in ("keep", "defer"):
+            broken = deepcopy(req)
+            broken["review"]["task"]["title"]["action"] = action
+            self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key=action))
+        broken = deepcopy(req)
+        broken["review"]["task"]["project_ids"]["refs"] = []
+        self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="no-evidence"))
+        broken = deepcopy(req)
+        broken["review"]["task"]["concern_on"]["action"] = "update"
+        self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="fake-update"))
+        self.ws.lumos_plan(req, actor=self.actor, key="valid")
+
+    def test_task_unassigned_project_and_title_update_are_verified_together(self):
+        obs = self.observation()
+        obs["pages"][0]["values"]["project_ids"] = []
+        obs["candidates"]["items"][0]["project_ids"] = []
+        req = self.request(obs, {"title": "定位回归验证：复核遮挡场景", "project_ids": [self.project]})
+        req["query"] = {"text": "定位回归验证", "page_id": obs["pages"][0]["page_id"]}
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        sent = self.advance(obs)
+        after = deepcopy(obs)
+        apply_calls(after, sent["calls"])
+        partial = deepcopy(after)
+        partial["pages"][0]["values"]["project_ids"] = []
+        self.assertEqual(self.advance(partial, attempt=False)["record"]["state"], "unknown")
+        self.assertTrue(self.advance(after, attempt=False)["remote_verified"])
+        self.assertEqual(self.ws.notion_operation("plan")["record"]["review"], req["review"])
+
+    def test_task_old_plan_remains_replayable_and_recoverable(self):
+        obs = self.observation()
+        req = self.request(obs)
+        del req["review"]["task"]
+        # Simulate a persisted plan from before the review requirement.
+        with patch("workloom.lumos._task_review"):
+            self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        self.assertFalse(self.ws.lumos_plan(req, actor=self.actor, key="plan")["dispatch"])
+        self.fails(lambda: self.ws.lumos_plan(req, actor=self.actor, key="new-plan"))
+        apply_calls(obs, self.advance(obs)["calls"])
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
+
+    def test_task_deferred_review_preserves_fields_and_questions(self):
+        obs = self.observation()
+        obs["pages"][0]["values"]["project_ids"] = []
+        obs["candidates"]["items"][0]["project_ids"] = []
+        req = self.request(obs, {"body": "已确认验证范围。待确认：采用哪个观察周期及项目？"})
+        req["query"] = {"text": "定位回归验证", "page_id": obs["pages"][0]["page_id"]}
+        for field in ("concern_on", "project_ids"):
+            req["review"]["task"][field].update(action="defer", reason="存在两种实际范围，保留问题待用户明确。")
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        result = self.advance(obs)
+        self.assertTrue(all(c["arguments"]["command"] == "update_content" for c in result["calls"]))
+        apply_calls(obs, result["calls"])
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
+
+    def test_task_stage_handoff_requires_full_readback(self):
+        obs = self.observation()
+        old_body = "## 当前情况\n入口待验证。\n\n## 进展记录\n2026-12-01 · 开始搭建。\n"
+        obs["pages"][0]["values"].update(body=old_body, concern_on="2026-12-08")
+        changes = {
+            "title": "定位回归验证：观察试用反馈",
+            "concern_on": "2026-12-15",
+            "body": "## 当前情况\n入口已可用，使用效果待观察。\n\n## 进展记录\n"
+                    "2026-12-01 · 开始搭建。\n"
+                    "2026-12-08 · 入口验证完成；观察使用反馈；下次关心暂定 2026-12-15"
+                    "（Lumos 建议：留一周观察窗口）。\n",
+        }
+        req = self.request(obs, changes)
+        req["review"].update(meaning="substantive", summary="阶段完成，转入观察并暂定复查日期")
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        sent = self.advance(obs, event="dispatch")
+        complete = deepcopy(obs)
+        apply_calls(complete, sent["calls"])
+        for field in changes:
+            with self.subTest(missing=field):
+                partial = deepcopy(complete)
+                partial["pages"][0]["values"][field] = obs["pages"][0]["values"][field]
+                self.assertEqual(self.advance(partial, attempt=False)["record"]["state"], "unknown")
+        verified = self.advance(complete, attempt=False)
+        self.assertTrue(verified["remote_verified"])
+        self.assertFalse(complete["pages"][0]["values"]["completed"])
+        self.assertEqual(complete["pages"][0]["values"]["body"].count("2026-12-08 ·"), 1)
+        saved = Workspace(self.ws.path).notion_operation("plan")["record"]
+        self.assertEqual(saved["before"]["body"], old_body)
+        self.assertEqual(saved["after"]["title"], changes["title"])
 
     def test_note_editorial_and_substantive_versions(self):
         for meaning, expected in (("editorial", 1), ("substantive", 2)):

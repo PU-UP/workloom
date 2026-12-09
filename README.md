@@ -23,6 +23,8 @@ Calendar、Inbox 是旧名称，不是额外数据库。Notion 保存当前业�
 
 Project 的状态评估、关系收尾与长期正文维护见 [正文规则](docs/project-content.md)。Lumos 遇到执行/规则/体验问题，可用 [feedback-report / feedbacks / feedback / feedback-update](docs/feedback.md) 留下本地证据与处理历史供 Ops 接续；反馈不派发业务写入，也不意味着后台 Ops 已收到。仓库 TODO 保存脱敏开发事项，实际反馈和原始证据留在明确的源码外工作空间。
 
+Task 的新创建/编辑计划必须审阅全部已映射业务属性，并逐个评估关联 Project/Note 是否需要更新；正文整理也不能省略。收尾说明改动、保持项及关联影响，可按相同原因合并。默认直接处理有依据的可逆更新，仅关键歧义集中询问，不让普通整理卡在确认界面。阶段推进同步更新当前标题与简短历史，见 [Task 编辑审阅](docs/lumos-workflow.md#task-编辑审阅)。程序拦截缺项和动作不一致，Lumos 负责语义判断、关联执行与完整回复；旧已登记操作仍可恢复。
+
 ## 运行与验证
 
 Python 3.12+，运行时仅用标准库和 SQLite；从仓库根目录执行，无需安装依赖：

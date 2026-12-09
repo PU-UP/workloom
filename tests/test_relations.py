@@ -1,5 +1,6 @@
 """Synthetic reciprocal Notion relations and creation context, through Workspace."""
 import unittest
+from copy import deepcopy
 from uuid import uuid4
 
 from workloom.service import Workspace
@@ -145,6 +146,7 @@ class RelationTests(unittest.TestCase):
             req["project_id"] = self.project
             req["changes"][field] = [obs["related"][0]["page_id"]]
             req["observation_ref"] = self.capture(obs)
+            helpers.review_task(obs, req)
             result = self.ws.lumos_plan(req, actor=self.actor, key=kind)
             self.assertEqual(result["record"]["after"]["project_ids"], [self.project])
             obs["marker_search"] = {"marker": result["record"]["marker"], "complete": True, "page_ids": []}
@@ -160,6 +162,7 @@ class RelationTests(unittest.TestCase):
             del req["changes"][field]
             obs["catalog"]["template"]["values"][field] = [self.project]
             req["observation_ref"] = self.capture(obs)
+            helpers.review_task(obs, req)
             result = self.ws.lumos_plan(req, actor=self.actor, key=kind)
             self.assertEqual(result["record"]["after"][field], [])
             obs["marker_search"] = {"marker": result["record"]["marker"], "complete": True, "page_ids": []}
@@ -196,6 +199,26 @@ class RelationTests(unittest.TestCase):
         obs["related"] = []
         self.ws.lumos_plan(self.request(obs), actor=self.actor, key="plan")
         helpers.apply_calls(obs, self.advance(obs)["calls"])
+        self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
+
+    def test_task_review_covers_old_and_new_related_objects(self):
+        obs, field = self.linked()
+        old, new = obs["related"]
+        obs["pages"][0]["values"][field] = [old["page_id"]]
+        old["ids"].append(obs["pages"][0]["page_id"])
+        req = self.request(obs, {field: [new["page_id"]]})
+        for kind in ("Project", "Note"):
+            broken = deepcopy(req)
+            broken["review"]["task"]["related"][kind].pop()
+            self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="missing-" + kind))
+        broken = deepcopy(req)
+        broken["review"]["task"]["related"]["Note"].append(broken["review"]["task"]["related"]["Note"][0])
+        self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="duplicate"))
+        broken = deepcopy(req)
+        del broken["review"]["task"][field]
+        self.fails(lambda: self.ws.lumos_plan(broken, actor=self.actor, key="missing-note-field"))
+        self.ws.lumos_plan(req, actor=self.actor, key="plan")
+        self.apply(obs, self.advance(obs)["calls"])
         self.assertTrue(self.advance(obs, attempt=False)["remote_verified"])
 
     def test_pending_relation_reserves_both_ends_including_maintenance(self):

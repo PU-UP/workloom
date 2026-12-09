@@ -282,6 +282,9 @@ def _body_key(body):
     """Compare the connector's paragraph/soft-break rendering, preserving code."""
     lines, fenced, blank = [], None, False
     plain_mentions = not re.search(r'<mention\b[^>]*>[^<]*<(?!/mention>)', body)
+    # Limit list compatibility to bodies without raw blocks. Do not parse block
+    # nesting: literal or mismatched closing tags can falsely end a container.
+    plain_lists = not re.search(r'</?[A-Za-z]', body)
     for line in body.replace("\r\n", "\n").split("\n"):
         fence = re.match(r"^\s*(`{3,}|~{3,})", line)
         # Notion fetch renders simple inline code as <code>; keep literals exact.
@@ -314,6 +317,11 @@ def _body_key(body):
                         lines.append("")
                     blank = True
                 else:
+                    # Only the evidenced blank between plain top-level '-' items.
+                    if (plain_lists and len(lines) >= 2 and lines[-1] == ""
+                            and re.fullmatch(r"- [^<>`]+", lines[-2])
+                            and re.fullmatch(r"- [^<>`]+", part)):
+                        lines.pop()
                     lines.append(part)
                     blank = False
     return "\n".join(lines).strip("\n")
@@ -510,6 +518,41 @@ def _capture_plan(ws, request, actor, key):
     return ws._mutate({"operation": "lumos_plan", "request": request}, actor, key, action)
 
 
+def _task_review(ws, db, review, before, desired, *, create=False):
+    task = review.get("task")
+    require(isinstance(task, dict),
+            "Task plans require review.task: next_step, all mapped business properties and related assessments; "
+            "see docs/lumos-workflow.md#task-编辑审阅")
+    properties = desired.keys() - {"body", "marker"}
+    fields(task, properties | {"next_step", "related"})
+    text(task["next_step"], "Task next step or completion basis", 2000)
+    for name in properties:
+        assessment = task[name]
+        fields(assessment, {"action", "reason", "refs"})
+        require(assessment["action"] in ("update", "keep", "defer"),
+                f"Review Task {name}: update, keep or defer")
+        text(assessment["reason"], f"Task {name} reasoning", 2000)
+        _refs(ws, db, assessment["refs"])
+        changed = not _equal(name, before[name], desired[name])
+        require(changed == (assessment["action"] == "update"),
+                f"Task {name} review must match the actual change")
+    fields(task["related"], {"Project", "Note"})
+    for kind, relation in (("Project", "project_ids"), ("Note", "note_ids")):
+        items = task["related"][kind]
+        require(isinstance(items, list), f"Review related {kind} objects as a list")
+        ids = []
+        for item in items:
+            fields(item, {"page_id", "action", "reason", "refs"})
+            notion_id(item["page_id"])
+            ids.append(item["page_id"])
+            require(item["action"] in ("update", "keep", "defer"), f"Review related {kind} impact")
+            text(item["reason"], f"Related {kind} reasoning", 2000)
+            _refs(ws, db, item["refs"])
+        expected = set(desired.get(relation, [])) | (set() if create else set(before.get(relation, [])))
+        require(len(ids) == len(set(ids)) and set(ids) == expected,
+                f"Review every retained, added and removed {kind} object exactly once")
+
+
 def plan(ws, request, actor, key):
     request = json.loads(canonical(request))
     if isinstance(request, dict) and request.get("mode") == "capture":
@@ -517,7 +560,7 @@ def plan(ws, request, actor, key):
     fields(request, {"mode", "observation_ref", "refs", "review", "changes"},
            {"query", "selection", "sections", "policy", "reuse_reason", "capture", "project_id"})
     require(request["mode"] in ("edit", "create"), "Unknown Lumos mode")
-    fields(request["review"], {"meaning", "summary"}, {"decision_refs", "observed_meaning", "scope_preserved", "status_reason"})
+    fields(request["review"], {"meaning", "summary"}, {"decision_refs", "observed_meaning", "scope_preserved", "status_reason", "task"})
     require(request["review"]["meaning"] in ("editorial", "substantive"), "Classify semantic change")
     text(request["review"]["summary"], "change summary", 2000)
 
@@ -639,6 +682,8 @@ def plan(ws, request, actor, key):
             marker = before.get("marker")
         _values(desired, c)
         _relations(desired, obs, page_id=None if create else target)
+        if kind == "Task":
+            _task_review(ws, db, request["review"], before, desired, create=create)
         link, _ = LINKS.get(kind, (None, None))
         link_targets = sorted(set(before[link]) | set(desired[link])) if link in desired and (
             create or before[link] != desired[link] or (origin is not None and desired == before)) else []
